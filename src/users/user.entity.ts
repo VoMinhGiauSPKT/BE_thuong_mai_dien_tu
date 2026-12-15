@@ -2,8 +2,12 @@ import {
     Column,
     CreateDateColumn,
     Entity,
+    JoinColumn,
+    ManyToOne,
+    OneToMany,
     PrimaryGeneratedColumn,
-    UpdateDateColumn
+    UpdateDateColumn,
+    type Relation,
 } from 'typeorm';
 
 export enum UserRole {
@@ -11,6 +15,13 @@ export enum UserRole {
     ORGANIZER = 'ORGANIZER',
     STAFF = 'STAFF',
     CUSTOMER = 'CUSTOMER',
+}
+
+export enum OrganizerStatus {
+    NONE = 'NONE',
+    PENDING = 'PENDING',
+    APPROVED = 'APPROVED',
+    REJECTED = 'REJECTED',
 }
 
 @Entity('users')
@@ -41,6 +52,45 @@ export class User {
         default: UserRole.CUSTOMER,
     })
     role: UserRole;
+
+    @Column({
+        name: 'organizer_status',
+        type: 'enum',
+        enum: OrganizerStatus,
+        default: OrganizerStatus.NONE,
+    })
+    organizerStatus: OrganizerStatus;
+
+    @Column({
+        name: 'organization_name',
+        type: 'varchar',
+        length: 200,
+        nullable: true,
+    })
+    organizationName: string | null;
+
+    @Column({ name: 'organization_bio', type: 'text', nullable: true })
+    organizationBio: string | null;
+
+    @Column({
+        name: 'organizer_rejection_reason',
+        type: 'text',
+        nullable: true,
+    })
+    organizerRejectionReason: string | null;
+
+    @Column({ name: 'parent_organizer_id', type: 'int', nullable: true })
+    parentOrganizerId: number | null;
+
+    @ManyToOne(() => User, (user) => user.staffMembers, {
+        nullable: true,
+        onDelete: 'SET NULL',
+    })
+    @JoinColumn({ name: 'parent_organizer_id' })
+    parentOrganizer: Relation<User | null>;
+
+    @OneToMany(() => User, (user) => user.parentOrganizer)
+    staffMembers: Relation<User[]>;
 
     @Column({ name: 'is_active', type: 'boolean', default: true })
     isActive: boolean;

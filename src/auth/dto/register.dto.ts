@@ -1,12 +1,10 @@
 import {
     IsEmail,
-    IsEnum,
     IsNotEmpty,
     IsOptional,
     IsString,
     MinLength,
 } from 'class-validator';
-import { UserRole } from '../../users/user.entity.js';
 
 export class RegisterDto {
     @IsEmail({}, { message: 'Email không đúng định dạng' })
@@ -23,10 +21,4 @@ export class RegisterDto {
     @IsOptional()
     @IsString()
     phone?: string;
-
-    // Lưu ý thực tế: ngoài production không cho client tự chọn role ADMIN khi đăng ký public.
-    // Ở Chặng 1 mình tạm mở để bạn tự đăng ký test đủ 3 tài khoản (ADMIN, ORGANIZER, CUSTOMER).
-    @IsOptional()
-    @IsEnum(UserRole, { message: 'Vai trò không hợp lệ' })
-    role?: UserRole;
 }

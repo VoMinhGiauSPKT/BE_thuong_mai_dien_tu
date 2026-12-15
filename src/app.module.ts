@@ -32,6 +32,9 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
         charset: 'utf8mb4',
         autoLoadEntities: true,
         synchronize: true,
+        extra: {
+          allowPublicKeyRetrieval: true,
+        },
         // logging: true,
       }),
     }),

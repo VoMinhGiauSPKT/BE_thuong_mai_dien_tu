@@ -10,7 +10,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
 import { Repository } from 'typeorm';
 import type { JwtPayload } from '../common/interfaces/jwt-payload.interface.js';
-import { User, UserRole } from '../users/user.entity.js';
+import { OrganizerStatus, User, UserRole } from '../users/user.entity.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
 
@@ -21,7 +21,7 @@ export class AuthService {
     private readonly userRepo: Repository<User>,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
-  ) {}
+  ) { }
 
   async register(dto: RegisterDto) {
     const email = dto.email.trim().toLowerCase();
@@ -38,7 +38,8 @@ export class AuthService {
       passwordHash,
       fullName: dto.fullName.trim(),
       phone: dto.phone?.trim() || null,
-      role: dto.role ?? UserRole.CUSTOMER,
+      role: UserRole.CUSTOMER,
+      organizerStatus: OrganizerStatus.NONE,
     });
 
     const saved = await this.userRepo.save(user);
@@ -49,6 +50,7 @@ export class AuthService {
       fullName: saved.fullName,
       phone: saved.phone,
       role: saved.role,
+      organizerStatus: saved.organizerStatus,
       isActive: saved.isActive,
       createdAt: saved.createdAt,
     };
@@ -179,7 +181,12 @@ export class AuthService {
         id: user.id,
         email: user.email,
         fullName: user.fullName,
+        phone: user.phone,
         role: user.role,
+        organizerStatus: user.organizerStatus,
+        organizationName: user.organizationName,
+        organizationBio: user.organizationBio,
+        organizerRejectionReason: user.organizerRejectionReason,
       },
     };
   }
