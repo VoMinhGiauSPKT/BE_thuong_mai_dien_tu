@@ -1,6 +1,6 @@
 import { IsBoolean } from 'class-validator';
 
 export class UpdateUserStatusDto {
-    @IsBoolean({ message: 'isActive phải là true hoặc false' })
-    isActive: boolean;
+  @IsBoolean({ message: 'isActive phải là true hoặc false' })
+  isActive: boolean;
 }

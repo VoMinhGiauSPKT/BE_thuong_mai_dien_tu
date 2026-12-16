@@ -1,20 +1,22 @@
 import { ValidationPipe } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { AppModule, ObserveInstrument } from './app.module.js';
 import cookieParser from 'cookie-parser';
 
 async function bootstrap() {
-
   const app = await NestFactory.create(AppModule, {
     instrument: ObserveInstrument,
   });
 
+  const configService = app.get(ConfigService);
+
   // dùng để đọc cookie
   app.use(cookieParser());
 
-  // Cho phép Next.js (cổng 3000) gọi API sang NestJS (cổng 4000)
+  // Cho phép Next.js gọi API sang NestJS
   app.enableCors({
-    origin: 'http://localhost:3000',
+    origin: configService.get<string>('FRONTEND_URL', 'http://localhost:3000'),
     credentials: true,
   });
 

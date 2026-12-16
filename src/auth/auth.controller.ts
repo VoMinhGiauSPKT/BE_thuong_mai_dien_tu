@@ -56,7 +56,8 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const incomingRefreshToken = req.cookies?.refreshToken as string | undefined;
+    const incomingRefreshToken = req.cookies?.refreshToken as
+      string | undefined;
     const { accessToken, refreshToken, user } =
       await this.authService.refresh(incomingRefreshToken);
 
@@ -68,11 +69,9 @@ export class AuthController {
   @Public()
   @Post('logout')
   @HttpCode(HttpStatus.OK)
-  async logout(
-    @Req() req: Request,
-    @Res({ passthrough: true }) res: Response,
-  ) {
-    const incomingRefreshToken = req.cookies?.refreshToken as string | undefined;
+  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const incomingRefreshToken = req.cookies?.refreshToken as
+      string | undefined;
     const result = await this.authService.logout(incomingRefreshToken);
 
     const { maxAge: _maxAge, ...clearOptions } = this.getRefreshCookieOptions();
