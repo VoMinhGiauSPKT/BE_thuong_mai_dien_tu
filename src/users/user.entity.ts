@@ -9,13 +9,7 @@ import {
     UpdateDateColumn,
     type Relation,
 } from 'typeorm';
-
-export enum UserRole {
-    ADMIN = 'ADMIN',
-    ORGANIZER = 'ORGANIZER',
-    STAFF = 'STAFF',
-    CUSTOMER = 'CUSTOMER',
-}
+import { UserRole } from '../common/enums/user-role.enum.js';
 
 export enum OrganizerStatus {
     NONE = 'NONE',

@@ -1,5 +1,5 @@
 import type { Request } from 'express';
-import type { UserRole } from '../../users/user.entity.js';
+import type { UserRole } from '../enums/user-role.enum.js';
 
 export interface JwtPayload {
   sub: number;

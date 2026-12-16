@@ -11,9 +11,7 @@ import {
 import type { CookieOptions, Request, Response } from 'express';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { Public } from '../common/decorators/public.decorator.js';
-import { Roles } from '../common/decorators/roles.decorator.js';
 import type { JwtPayload } from '../common/interfaces/jwt-payload.interface.js';
-import { UserRole } from '../users/user.entity.js';
 import { AuthService } from './auth.service.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
@@ -49,15 +47,6 @@ export class AuthController {
   @Get('me')
   getMe(@CurrentUser() user: JwtPayload) {
     return this.authService.getMe(user.sub);
-  }
-
-  @Roles(UserRole.ADMIN)
-  @Get('admin-only')
-  testAdminOnly(@CurrentUser() user: JwtPayload) {
-    return {
-      message: 'Chào mừng Admin!',
-      user,
-    };
   }
 
   @Public()

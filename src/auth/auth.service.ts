@@ -9,8 +9,10 @@ import { JwtService, type JwtSignOptions } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
 import { Repository } from 'typeorm';
+import { UserRole } from '../common/enums/user-role.enum.js';
 import type { JwtPayload } from '../common/interfaces/jwt-payload.interface.js';
-import { OrganizerStatus, User, UserRole } from '../users/user.entity.js';
+import { OrganizerStatus, User } from '../users/user.entity.js';
+import { serializeUser } from '../users/user.serializer.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
 
@@ -44,16 +46,7 @@ export class AuthService {
 
     const saved = await this.userRepo.save(user);
 
-    return {
-      id: saved.id,
-      email: saved.email,
-      fullName: saved.fullName,
-      phone: saved.phone,
-      role: saved.role,
-      organizerStatus: saved.organizerStatus,
-      isActive: saved.isActive,
-      createdAt: saved.createdAt,
-    };
+    return serializeUser(saved);
   }
 
   async login(dto: LoginDto) {
@@ -89,7 +82,7 @@ export class AuthService {
     if (!user || !user.isActive) {
       throw new UnauthorizedException('Tài khoản không tồn tại hoặc đã bị khóa');
     }
-    return user;
+    return serializeUser(user);
   }
 
   async refresh(refreshToken?: string) {
@@ -177,17 +170,7 @@ export class AuthService {
     return {
       accessToken,
       refreshToken,
-      user: {
-        id: user.id,
-        email: user.email,
-        fullName: user.fullName,
-        phone: user.phone,
-        role: user.role,
-        organizerStatus: user.organizerStatus,
-        organizationName: user.organizationName,
-        organizationBio: user.organizationBio,
-        organizerRejectionReason: user.organizerRejectionReason,
-      },
+      user: serializeUser(user),
     };
   }
 
