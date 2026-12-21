@@ -5,6 +5,10 @@ export function escapeLikePattern(value: string): string {
   return value.replace(/[\\%_]/g, '\\$&');
 }
 
+export function toLikePattern(value: string): string {
+  return `%${escapeLikePattern(value)}%`;
+}
+
 export interface PaginatedResult<T> {
   data: T[];
   meta: {
@@ -31,7 +35,7 @@ export async function paginateQuery<T extends ObjectLiteral>(
       const [field, rawDir] = item.trim().split('.');
       const column = field ? sortColumns[field] : undefined;
       if (!column) continue;
-      const direction = rawDir === 'asc' ? 'ASC' : 'DESC';
+      const direction = rawDir?.toLowerCase() === 'asc' ? 'ASC' : 'DESC';
       qb.addOrderBy(column, direction);
       hasValidSort = true;
     }

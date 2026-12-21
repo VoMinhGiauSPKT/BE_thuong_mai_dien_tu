@@ -7,6 +7,10 @@ import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { UsersModule } from './users/users.module.js';
 import { AuthModule } from './auth/auth.module.js';
+import { CategoriesModule } from './categories/categories.module.js';
+import { EventsModule } from './events/events.module.js';
+import { SearchModule } from './search/search.module.js';
+import { UploadsModule } from './uploads/uploads.module.js';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
 import { RolesGuard } from './common/guards/roles.guard.js';
 
@@ -47,6 +51,10 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
     UsersModule,
     AuthModule,
+    CategoriesModule,
+    EventsModule,
+    SearchModule,
+    UploadsModule,
   ],
   controllers: [AppController],
   providers: [

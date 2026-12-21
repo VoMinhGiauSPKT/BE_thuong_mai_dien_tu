@@ -1,4 +1,6 @@
-export const MAX_ORGANIZATION_BIO_WORDS = 300;
+import { MAX_LONG_TEXT_WORDS } from '../common/constants/validation.constants.js';
+
+export const MAX_ORGANIZATION_BIO_WORDS = MAX_LONG_TEXT_WORDS;
 
 export const USER_SORT_COLUMNS: Record<string, string> = {
   id: 'user.id',

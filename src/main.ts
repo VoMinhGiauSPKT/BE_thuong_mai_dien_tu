@@ -29,7 +29,7 @@ async function bootstrap() {
     }),
   );
 
-  const port = process.env.PORT ?? 4000;
+  const port = configService.get<number>('PORT', 4000);
   await app.listen(port);
   console.log(`BE dang chay: http://localhost:${port}`);
 }

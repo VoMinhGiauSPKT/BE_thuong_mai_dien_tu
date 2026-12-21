@@ -8,23 +8,19 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
 import { Repository, type SelectQueryBuilder } from 'typeorm';
+import { BCRYPT_SALT_ROUNDS } from '../common/constants/security.constants.js';
 import { UserRole } from '../common/enums/user-role.enum.js';
-import {
-  escapeLikePattern,
-  paginateQuery,
-} from '../common/utils/query.util.js';
-import { countWords } from '../common/utils/string.util.js';
+import { isDuplicateEntryError } from '../common/utils/db-error.util.js';
+import { paginateQuery, toLikePattern } from '../common/utils/query.util.js';
 import { ApproveOrganizerDto } from './dto/approve-organizer.dto.js';
 import { CreateStaffDto } from './dto/create-staff.dto.js';
 import { GetUsersQueryDto } from './dto/get-users-query.dto.js';
 import { RequestOrganizerDto } from './dto/request-organizer.dto.js';
 import { UpdateUserStatusDto } from './dto/update-user-status.dto.js';
-import { OrganizerStatus, User } from './user.entity.js';
-import { serializeUser } from './user.serializer.js';
-import {
-  MAX_ORGANIZATION_BIO_WORDS,
-  USER_SORT_COLUMNS,
-} from './users.constants.js';
+import { User } from './entities/user.entity.js';
+import { OrganizerStatus } from './enums/organizer-status.enum.js';
+import { serializeUser } from './users.serializer.js';
+import { USER_SORT_COLUMNS } from './users.constants.js';
 
 @Injectable()
 export class UsersService {
@@ -52,15 +48,8 @@ export class UsersService {
       );
     }
 
-    const trimmedBio = dto.organizationBio?.trim() || null;
-    if (trimmedBio && countWords(trimmedBio) > MAX_ORGANIZATION_BIO_WORDS) {
-      throw new BadRequestException(
-        `Giới thiệu / Fanpage không được vượt quá ${MAX_ORGANIZATION_BIO_WORDS} từ`,
-      );
-    }
-
-    user.organizationName = dto.organizationName.trim();
-    user.organizationBio = trimmedBio;
+    user.organizationName = dto.organizationName;
+    user.organizationBio = dto.organizationBio ?? null;
     user.organizerStatus = OrganizerStatus.PENDING;
     user.organizerRejectionReason = null;
 
@@ -86,17 +75,18 @@ export class UsersService {
     }
 
     if (dto.approved) {
+      if (!user.isActive) {
+        throw new BadRequestException(
+          'Không thể phê duyệt tài khoản đang bị khóa',
+        );
+      }
       user.role = UserRole.ORGANIZER;
       user.organizerStatus = OrganizerStatus.APPROVED;
       user.organizerRejectionReason = null;
     } else {
-      const reason = dto.rejectionReason?.trim();
-      if (!reason) {
-        throw new BadRequestException('Vui lòng nhập lý do từ chối');
-      }
       user.role = UserRole.CUSTOMER;
       user.organizerStatus = OrganizerStatus.REJECTED;
-      user.organizerRejectionReason = reason;
+      user.organizerRejectionReason = dto.rejectionReason!.trim();
     }
 
     const saved = await this.userRepo.save(user);
@@ -111,28 +101,37 @@ export class UsersService {
 
   // API 5: ORGANIZER tạo tài khoản nhân viên STAFF trực thuộc mình
   async createStaff(organizerId: number, dto: CreateStaffDto) {
-    const email = dto.email.trim().toLowerCase();
+    const email = dto.email.toLowerCase();
 
     const existing = await this.userRepo.findOneBy({ email });
     if (existing) {
       throw new ConflictException('Email nhân viên đã được sử dụng');
     }
 
-    const passwordHash = await bcrypt.hash(dto.password, 10);
+    const passwordHash = await bcrypt.hash(dto.password, BCRYPT_SALT_ROUNDS);
 
     const staff = this.userRepo.create({
       email,
       passwordHash,
-      fullName: dto.fullName.trim(),
-      phone: dto.phone?.trim() || null,
+      fullName: dto.fullName,
+      phone: dto.phone ?? null,
       role: UserRole.STAFF,
       organizerStatus: OrganizerStatus.NONE,
       parentOrganizerId: organizerId,
     });
 
-    const saved = await this.userRepo.save(staff);
-
-    return serializeUser(saved);
+    try {
+      const saved = await this.userRepo.save(staff);
+      return {
+        message: 'Tạo tài khoản nhân viên thành công',
+        user: serializeUser(saved),
+      };
+    } catch (error) {
+      if (isDuplicateEntryError(error)) {
+        throw new ConflictException('Email nhân viên đã được sử dụng');
+      }
+      throw error;
+    }
   }
 
   private async queryPaginatedUsers(
@@ -141,25 +140,25 @@ export class UsersService {
   ) {
     if (query.fullName) {
       qb.andWhere('user.fullName LIKE :fullName', {
-        fullName: `%${escapeLikePattern(query.fullName)}%`,
+        fullName: toLikePattern(query.fullName),
       });
     }
 
     if (query.email) {
       qb.andWhere('user.email LIKE :email', {
-        email: `%${escapeLikePattern(query.email)}%`,
+        email: toLikePattern(query.email),
       });
     }
 
     if (query.phone) {
       qb.andWhere('user.phone LIKE :phone', {
-        phone: `%${escapeLikePattern(query.phone)}%`,
+        phone: toLikePattern(query.phone),
       });
     }
 
     if (query.organizationName) {
       qb.andWhere('user.organizationName LIKE :organizationName', {
-        organizationName: `%${escapeLikePattern(query.organizationName)}%`,
+        organizationName: toLikePattern(query.organizationName),
       });
     }
 
@@ -219,7 +218,7 @@ export class UsersService {
   // Lấy chi tiết 1 người dùng theo ID cho Admin
   async getUserById(userId: number) {
     const user = await this.userRepo.findOneBy({ id: userId });
-    if (!user) {
+    if (!user || user.role === UserRole.ADMIN || user.role === UserRole.STAFF) {
       throw new NotFoundException('Không tìm thấy người dùng');
     }
     return serializeUser(user);

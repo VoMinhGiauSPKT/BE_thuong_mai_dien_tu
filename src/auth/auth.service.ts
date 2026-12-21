@@ -9,10 +9,13 @@ import { JwtService, type JwtSignOptions } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
 import { Repository } from 'typeorm';
+import { BCRYPT_SALT_ROUNDS } from '../common/constants/security.constants.js';
 import { UserRole } from '../common/enums/user-role.enum.js';
 import type { JwtPayload } from '../common/interfaces/jwt-payload.interface.js';
-import { OrganizerStatus, User } from '../users/user.entity.js';
-import { serializeUser } from '../users/user.serializer.js';
+import { isDuplicateEntryError } from '../common/utils/db-error.util.js';
+import { User } from '../users/entities/user.entity.js';
+import { OrganizerStatus } from '../users/enums/organizer-status.enum.js';
+import { serializeUser } from '../users/users.serializer.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
 
@@ -26,31 +29,40 @@ export class AuthService {
   ) {}
 
   async register(dto: RegisterDto) {
-    const email = dto.email.trim().toLowerCase();
+    const email = dto.email.toLowerCase();
 
     const existing = await this.userRepo.findOneBy({ email });
     if (existing) {
       throw new ConflictException('Email đã được sử dụng');
     }
 
-    const passwordHash = await bcrypt.hash(dto.password, 10);
+    const passwordHash = await bcrypt.hash(dto.password, BCRYPT_SALT_ROUNDS);
 
     const user = this.userRepo.create({
       email,
       passwordHash,
-      fullName: dto.fullName.trim(),
-      phone: dto.phone?.trim() || null,
+      fullName: dto.fullName,
+      phone: dto.phone ?? null,
       role: UserRole.CUSTOMER,
       organizerStatus: OrganizerStatus.NONE,
     });
 
-    const saved = await this.userRepo.save(user);
-
-    return serializeUser(saved);
+    try {
+      const saved = await this.userRepo.save(user);
+      return {
+        message: 'Đăng ký tài khoản thành công',
+        user: serializeUser(saved),
+      };
+    } catch (error) {
+      if (isDuplicateEntryError(error)) {
+        throw new ConflictException('Email đã được sử dụng');
+      }
+      throw error;
+    }
   }
 
   async login(dto: LoginDto) {
-    const email = dto.email.trim().toLowerCase();
+    const email = dto.email.toLowerCase();
 
     const user = await this.userRepo
       .createQueryBuilder('user')

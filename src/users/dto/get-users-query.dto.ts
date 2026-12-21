@@ -13,7 +13,7 @@ import {
   parseOptionalStringArray,
   trimToUndefined,
 } from '../../common/utils/transform.util.js';
-import { OrganizerStatus } from '../user.entity.js';
+import { OrganizerStatus } from '../enums/organizer-status.enum.js';
 
 export class GetUsersQueryDto extends PaginationQueryDto {
   @IsOptional()

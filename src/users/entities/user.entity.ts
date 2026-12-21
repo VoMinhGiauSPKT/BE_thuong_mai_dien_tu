@@ -9,14 +9,8 @@ import {
   UpdateDateColumn,
   type Relation,
 } from 'typeorm';
-import { UserRole } from '../common/enums/user-role.enum.js';
-
-export enum OrganizerStatus {
-  NONE = 'NONE',
-  PENDING = 'PENDING',
-  APPROVED = 'APPROVED',
-  REJECTED = 'REJECTED',
-}
+import { UserRole } from '../../common/enums/user-role.enum.js';
+import { OrganizerStatus } from '../enums/organizer-status.enum.js';
 
 @Entity('users')
 export class User {
@@ -63,7 +57,7 @@ export class User {
   })
   organizationName: string | null;
 
-  @Column({ name: 'organization_bio', type: 'text', nullable: true })
+  @Column({ name: 'organization_bio', type: 'mediumtext', nullable: true })
   organizationBio: string | null;
 
   @Column({

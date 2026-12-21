@@ -1,0 +1,409 @@
+import { randomBytes } from 'node:crypto';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository, type SelectQueryBuilder } from 'typeorm';
+import { Category } from '../categories/entities/category.entity.js';
+import { paginateQuery, toLikePattern } from '../common/utils/query.util.js';
+import { slugify } from '../common/utils/string.util.js';
+import { CreateEventDto } from './dto/create-event.dto.js';
+import { GetAdminEventsQueryDto } from './dto/get-admin-events-query.dto.js';
+import { GetOrganizerEventsQueryDto } from './dto/get-organizer-events-query.dto.js';
+import { GetPublicEventsQueryDto } from './dto/get-public-events-query.dto.js';
+import { RejectEventDto } from './dto/reject-event.dto.js';
+import { UpdateEventDto } from './dto/update-event.dto.js';
+import { Event } from './entities/event.entity.js';
+import { EventStatus } from './enums/event-status.enum.js';
+import { EVENT_SORT_COLUMNS } from './events.constants.js';
+
+@Injectable()
+export class EventsService {
+  constructor(
+    @InjectRepository(Event)
+    private readonly eventRepo: Repository<Event>,
+    @InjectRepository(Category)
+    private readonly categoryRepo: Repository<Category>,
+  ) {}
+
+  private createEventQuery(
+    organizerVisibility: 'none' | 'public' | 'admin',
+  ): SelectQueryBuilder<Event> {
+    const qb = this.eventRepo
+      .createQueryBuilder('event')
+      .leftJoin('event.category', 'category')
+      .addSelect(['category.id', 'category.name', 'category.slug']);
+
+    if (organizerVisibility === 'public') {
+      qb.leftJoin('event.organizer', 'organizer').addSelect([
+        'organizer.id',
+        'organizer.organizationName',
+      ]);
+    } else if (organizerVisibility === 'admin') {
+      qb.leftJoin('event.organizer', 'organizer').addSelect([
+        'organizer.id',
+        'organizer.fullName',
+        'organizer.email',
+        'organizer.phone',
+        'organizer.organizationName',
+      ]);
+    }
+
+    return qb;
+  }
+
+  private async assertActiveCategory(categoryId: number): Promise<Category> {
+    const category = await this.categoryRepo.findOneBy({ id: categoryId });
+    if (!category || !category.isActive) {
+      throw new BadRequestException(
+        'Danh mục không tồn tại hoặc đang tạm ngừng, không thể chọn cho sự kiện',
+      );
+    }
+    return category;
+  }
+
+  private validateScheduleAndCoordinates(
+    startTime: Date,
+    endTime: Date,
+    latitude: number | null,
+    longitude: number | null,
+  ): void {
+    if (endTime.getTime() <= startTime.getTime()) {
+      throw new BadRequestException(
+        'Thời gian kết thúc phải sau thời gian bắt đầu',
+      );
+    }
+
+    if ((latitude === null) !== (longitude === null)) {
+      throw new BadRequestException(
+        'Vui lòng cung cấp đầy đủ cả vĩ độ và kinh độ',
+      );
+    }
+  }
+
+  private async generateUniqueSlug(title: string): Promise<string> {
+    const base = slugify(title).slice(0, 240);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const suffix = randomBytes(3).toString('hex');
+      const candidate = `${base}-${suffix}`;
+      const exists = await this.eventRepo.existsBy({ slug: candidate });
+      if (!exists) {
+        return candidate;
+      }
+    }
+    return `${base}-${Date.now().toString(36)}`;
+  }
+
+  async createEvent(organizerId: number, dto: CreateEventDto) {
+    await this.assertActiveCategory(dto.categoryId);
+
+    const latitude = dto.latitude ?? null;
+    const longitude = dto.longitude ?? null;
+    this.validateScheduleAndCoordinates(
+      dto.startTime,
+      dto.endTime,
+      latitude,
+      longitude,
+    );
+
+    const slug = await this.generateUniqueSlug(dto.title);
+
+    const event = this.eventRepo.create({
+      categoryId: dto.categoryId,
+      organizerId,
+      approvedBy: null,
+      title: dto.title,
+      slug,
+      bannerUrl: dto.bannerUrl ?? null,
+      description: dto.description,
+      venueName: dto.venueName,
+      address: dto.address,
+      city: dto.city,
+      latitude,
+      longitude,
+      startTime: dto.startTime,
+      endTime: dto.endTime,
+      status: EventStatus.PENDING_APPROVAL,
+      rejectionReason: null,
+    });
+
+    const saved = await this.eventRepo.save(event);
+    const reloaded = await this.createEventQuery('none')
+      .where('event.id = :id', { id: saved.id })
+      .getOne();
+
+    return {
+      message: 'Đã tạo sự kiện và gửi chờ Admin duyệt',
+      event: reloaded ?? saved,
+    };
+  }
+
+  getOrganizerEvents(organizerId: number, query: GetOrganizerEventsQueryDto) {
+    const qb = this.createEventQuery('none').where(
+      'event.organizerId = :organizerId',
+      { organizerId },
+    );
+
+    if (query.search) {
+      qb.andWhere(
+        '(event.title LIKE :searchPattern OR event.venueName LIKE :searchPattern OR event.city LIKE :searchPattern)',
+        { searchPattern: toLikePattern(query.search) },
+      );
+    }
+
+    if (query.status?.length) {
+      qb.andWhere('event.status IN (:...statuses)', {
+        statuses: query.status,
+      });
+    }
+
+    if (query.categoryId !== undefined) {
+      qb.andWhere('event.categoryId = :categoryId', {
+        categoryId: query.categoryId,
+      });
+    }
+
+    return paginateQuery(
+      qb,
+      query,
+      EVENT_SORT_COLUMNS,
+      'event.createdAt',
+      'DESC',
+    );
+  }
+
+  async getOrganizerEventById(eventId: number, organizerId: number) {
+    const event = await this.createEventQuery('none')
+      .where('event.id = :id', { id: eventId })
+      .getOne();
+
+    if (!event) {
+      throw new NotFoundException('Không tìm thấy sự kiện');
+    }
+
+    if (event.organizerId !== organizerId) {
+      throw new ForbiddenException('Bạn không có quyền truy cập sự kiện này');
+    }
+
+    return event;
+  }
+
+  async updateEvent(eventId: number, organizerId: number, dto: UpdateEventDto) {
+    const event = await this.eventRepo.findOneBy({ id: eventId });
+    if (!event) {
+      throw new NotFoundException('Không tìm thấy sự kiện');
+    }
+
+    if (event.organizerId !== organizerId) {
+      throw new ForbiddenException('Bạn không có quyền chỉnh sửa sự kiện này');
+    }
+
+    if (event.status === EventStatus.COMPLETED) {
+      throw new BadRequestException('Không thể chỉnh sửa sự kiện đã kết thúc');
+    }
+
+    if (dto.categoryId !== undefined && dto.categoryId !== event.categoryId) {
+      await this.assertActiveCategory(dto.categoryId);
+      event.categoryId = dto.categoryId;
+    }
+
+    const nextStartTime = dto.startTime ?? event.startTime;
+    const nextEndTime = dto.endTime ?? event.endTime;
+    const nextLatitude =
+      dto.latitude !== undefined ? dto.latitude : event.latitude;
+    const nextLongitude =
+      dto.longitude !== undefined ? dto.longitude : event.longitude;
+
+    this.validateScheduleAndCoordinates(
+      nextStartTime,
+      nextEndTime,
+      nextLatitude,
+      nextLongitude,
+    );
+
+    if (dto.title !== undefined) event.title = dto.title;
+    if (dto.bannerUrl !== undefined) event.bannerUrl = dto.bannerUrl;
+    if (dto.description !== undefined) event.description = dto.description;
+    if (dto.venueName !== undefined) event.venueName = dto.venueName;
+    if (dto.address !== undefined) event.address = dto.address;
+    if (dto.city !== undefined) event.city = dto.city;
+    event.latitude = nextLatitude;
+    event.longitude = nextLongitude;
+    event.startTime = nextStartTime;
+    event.endTime = nextEndTime;
+
+    const requiresReapproval =
+      event.status === EventStatus.PUBLISHED ||
+      event.status === EventStatus.REJECTED;
+
+    if (requiresReapproval) {
+      event.status = EventStatus.PENDING_APPROVAL;
+      event.rejectionReason = null;
+      event.approvedBy = null;
+    }
+
+    const saved = await this.eventRepo.save(event);
+    const reloaded = await this.createEventQuery('none')
+      .where('event.id = :id', { id: saved.id })
+      .getOne();
+
+    return {
+      message: requiresReapproval
+        ? 'Đã cập nhật sự kiện và gửi chờ Admin duyệt lại'
+        : 'Cập nhật sự kiện thành công',
+      event: reloaded ?? saved,
+    };
+  }
+
+  getAdminEvents(query: GetAdminEventsQueryDto) {
+    const qb = this.createEventQuery('admin');
+
+    if (query.search) {
+      qb.andWhere(
+        '(event.title LIKE :searchPattern OR event.venueName LIKE :searchPattern OR event.city LIKE :searchPattern OR organizer.organizationName LIKE :searchPattern)',
+        { searchPattern: toLikePattern(query.search) },
+      );
+    }
+
+    if (query.status?.length) {
+      qb.andWhere('event.status IN (:...statuses)', {
+        statuses: query.status,
+      });
+    }
+
+    if (query.categoryId !== undefined) {
+      qb.andWhere('event.categoryId = :categoryId', {
+        categoryId: query.categoryId,
+      });
+    }
+
+    if (query.city) {
+      qb.andWhere('event.city LIKE :city', {
+        city: toLikePattern(query.city),
+      });
+    }
+
+    return paginateQuery(
+      qb,
+      query,
+      EVENT_SORT_COLUMNS,
+      'event.createdAt',
+      'DESC',
+    );
+  }
+
+  async getAdminEventById(eventId: number) {
+    const event = await this.createEventQuery('admin')
+      .where('event.id = :id', { id: eventId })
+      .getOne();
+
+    if (!event) {
+      throw new NotFoundException('Không tìm thấy sự kiện');
+    }
+
+    return event;
+  }
+
+  async approveEvent(eventId: number, adminId: number) {
+    const event = await this.eventRepo.findOneBy({ id: eventId });
+    if (!event) {
+      throw new NotFoundException('Không tìm thấy sự kiện');
+    }
+
+    if (event.status !== EventStatus.PENDING_APPROVAL) {
+      throw new BadRequestException('Sự kiện này không ở trạng thái chờ duyệt');
+    }
+
+    event.status = EventStatus.PUBLISHED;
+    event.approvedBy = adminId;
+    event.rejectionReason = null;
+
+    const saved = await this.eventRepo.save(event);
+    const reloaded = await this.createEventQuery('admin')
+      .where('event.id = :id', { id: saved.id })
+      .getOne();
+
+    return {
+      message: 'Đã phê duyệt và đăng sự kiện',
+      event: reloaded ?? saved,
+    };
+  }
+
+  async rejectEvent(eventId: number, dto: RejectEventDto) {
+    const event = await this.eventRepo.findOneBy({ id: eventId });
+    if (!event) {
+      throw new NotFoundException('Không tìm thấy sự kiện');
+    }
+
+    if (event.status !== EventStatus.PENDING_APPROVAL) {
+      throw new BadRequestException('Sự kiện này không ở trạng thái chờ duyệt');
+    }
+
+    event.status = EventStatus.REJECTED;
+    event.rejectionReason = dto.rejectionReason;
+    event.approvedBy = null;
+
+    const saved = await this.eventRepo.save(event);
+    const reloaded = await this.createEventQuery('admin')
+      .where('event.id = :id', { id: saved.id })
+      .getOne();
+
+    return {
+      message: 'Đã từ chối sự kiện',
+      event: reloaded ?? saved,
+    };
+  }
+
+  getPublicEvents(query: GetPublicEventsQueryDto) {
+    // Không lọc category.isActive để các sự kiện đã duyệt thuộc danh mục tạm ngừng vẫn xem được
+    const qb = this.createEventQuery('public').where('event.status = :status', {
+      status: EventStatus.PUBLISHED,
+    });
+
+    if (query.q) {
+      qb.andWhere(
+        '(event.title LIKE :qPattern OR event.venueName LIKE :qPattern OR event.city LIKE :qPattern OR category.name LIKE :qPattern)',
+        { qPattern: toLikePattern(query.q) },
+      );
+    }
+
+    if (query.category) {
+      qb.andWhere('category.slug = :categorySlug', {
+        categorySlug: query.category.toLowerCase(),
+      });
+    }
+
+    if (query.city) {
+      qb.andWhere('event.city LIKE :city', {
+        city: toLikePattern(query.city),
+      });
+    }
+
+    return paginateQuery(
+      qb,
+      query,
+      EVENT_SORT_COLUMNS,
+      'event.startTime',
+      'ASC',
+    );
+  }
+
+  async getPublicEventBySlug(slug: string) {
+    const event = await this.createEventQuery('public')
+      .addSelect('category.isActive')
+      .where('event.slug = :slug', { slug: slug.trim() })
+      .andWhere('event.status IN (:...statuses)', {
+        statuses: [EventStatus.PUBLISHED, EventStatus.COMPLETED],
+      })
+      .getOne();
+
+    if (!event) {
+      throw new NotFoundException('Không tìm thấy sự kiện');
+    }
+
+    return event;
+  }
+}

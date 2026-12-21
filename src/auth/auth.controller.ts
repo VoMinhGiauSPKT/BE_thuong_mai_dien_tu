@@ -8,17 +8,26 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import type { CookieOptions, Request, Response } from 'express';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { Public } from '../common/decorators/public.decorator.js';
 import type { JwtPayload } from '../common/interfaces/jwt-payload.interface.js';
+import {
+  REFRESH_TOKEN_COOKIE_MAX_AGE_MS,
+  REFRESH_TOKEN_COOKIE_NAME,
+  REFRESH_TOKEN_COOKIE_PATH,
+} from './auth.constants.js';
 import { AuthService } from './auth.service.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly configService: ConfigService,
+  ) {}
 
   @Public()
   @Post('register')
@@ -36,7 +45,11 @@ export class AuthController {
     const { accessToken, refreshToken, user } =
       await this.authService.login(dto);
 
-    res.cookie('refreshToken', refreshToken, this.getRefreshCookieOptions());
+    res.cookie(
+      REFRESH_TOKEN_COOKIE_NAME,
+      refreshToken,
+      this.getRefreshCookieOptions(),
+    );
 
     return {
       accessToken,
@@ -56,12 +69,16 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const incomingRefreshToken = req.cookies?.refreshToken as
+    const incomingRefreshToken = req.cookies?.[REFRESH_TOKEN_COOKIE_NAME] as
       string | undefined;
     const { accessToken, refreshToken, user } =
       await this.authService.refresh(incomingRefreshToken);
 
-    res.cookie('refreshToken', refreshToken, this.getRefreshCookieOptions());
+    res.cookie(
+      REFRESH_TOKEN_COOKIE_NAME,
+      refreshToken,
+      this.getRefreshCookieOptions(),
+    );
 
     return { accessToken, user };
   }
@@ -70,12 +87,12 @@ export class AuthController {
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    const incomingRefreshToken = req.cookies?.refreshToken as
+    const incomingRefreshToken = req.cookies?.[REFRESH_TOKEN_COOKIE_NAME] as
       string | undefined;
     const result = await this.authService.logout(incomingRefreshToken);
 
     const { maxAge: _maxAge, ...clearOptions } = this.getRefreshCookieOptions();
-    res.clearCookie('refreshToken', clearOptions);
+    res.clearCookie(REFRESH_TOKEN_COOKIE_NAME, clearOptions);
 
     return result;
   }
@@ -83,10 +100,10 @@ export class AuthController {
   private getRefreshCookieOptions(): CookieOptions {
     return {
       httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
+      secure: this.configService.get<string>('NODE_ENV') === 'production',
       sameSite: 'lax',
-      path: '/auth',
-      maxAge: 7 * 24 * 60 * 60 * 1000,
+      path: REFRESH_TOKEN_COOKIE_PATH,
+      maxAge: REFRESH_TOKEN_COOKIE_MAX_AGE_MS,
     };
   }
 }
