@@ -1,0 +1,2 @@
+export const RECENT_CHECK_INS_LIMIT = 20;
+export const DEFAULT_CHECK_IN_EVENTS_PER_PAGE = 9;

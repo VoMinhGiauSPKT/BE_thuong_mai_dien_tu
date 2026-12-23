@@ -434,7 +434,12 @@ export class TicketsService {
       .leftJoin('ticket.ticketTier', 'ticketTier')
       .addSelect(['ticketTier.id', 'ticketTier.name', 'ticketTier.price'])
       .leftJoin('ticket.order', 'order')
-      .addSelect(['order.id', 'order.orderCode', 'order.status', 'order.paidAt'])
+      .addSelect([
+        'order.id',
+        'order.orderCode',
+        'order.status',
+        'order.paidAt',
+      ])
       .where('ticket.userId = :userId', { userId });
 
     if (eventId !== undefined && Number.isInteger(eventId) && eventId > 0) {
@@ -513,7 +518,8 @@ export class TicketsService {
       else if (ticket.status === TicketStatus.USED) group.usedCount += 1;
       else group.cancelledCount += 1;
 
-      const tierName = ticket.ticketTier?.name ?? `Vùng #${ticket.ticketTierId}`;
+      const tierName =
+        ticket.ticketTier?.name ?? `Vùng #${ticket.ticketTierId}`;
       group.tierCountMap.set(
         tierName,
         (group.tierCountMap.get(tierName) ?? 0) + 1,
