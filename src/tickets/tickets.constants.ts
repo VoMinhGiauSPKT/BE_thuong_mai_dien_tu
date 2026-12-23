@@ -1,0 +1,4 @@
+export const MAX_TICKET_TIER_NAME_LENGTH = 100;
+export const MAX_TICKET_TIER_PRICE = 9_999_999_999_999;
+export const MAX_TICKET_TIER_QUANTITY = 1_000_000;
+export const MAX_TIERS_PER_EVENT = 50;

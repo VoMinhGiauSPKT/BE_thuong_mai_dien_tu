@@ -5,6 +5,7 @@ import {
   IsOptional,
   IsString,
   MaxLength,
+  ValidateIf,
 } from 'class-validator';
 import {
   parseOptionalBoolean,
@@ -16,16 +17,17 @@ import { MaxWords } from '../../common/validators/max-words.validator.js';
 import { MAX_CATEGORY_DESCRIPTION_WORDS } from '../categories.constants.js';
 
 export class UpdateCategoryDto {
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @Transform(trimString)
   @IsString({ message: 'Tên danh mục phải là chuỗi ký tự' })
   @IsNotEmpty({ message: 'Tên danh mục không được để trống' })
   @MaxLength(100, { message: 'Tên danh mục tối đa 100 ký tự' })
   name?: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @Transform(trimToUndefined)
   @IsString({ message: 'Slug phải là chuỗi ký tự' })
+  @IsNotEmpty({ message: 'Slug không được để trống' })
   @MaxLength(120, { message: 'Slug tối đa 120 ký tự' })
   slug?: string;
 
@@ -37,7 +39,7 @@ export class UpdateCategoryDto {
   })
   description?: string | null;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @Transform(parseOptionalBoolean)
   @IsBoolean({ message: 'isActive phải là true hoặc false' })
   isActive?: boolean;

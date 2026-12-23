@@ -5,15 +5,19 @@ import {
   Index,
   JoinColumn,
   ManyToOne,
+  OneToMany,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
   type Relation,
 } from 'typeorm';
 import { Category } from '../../categories/entities/category.entity.js';
 import { nullableDecimalTransformer } from '../../common/utils/typeorm-transformer.util.js';
+import type { TicketTier } from '../../tickets/entities/ticket-tier.entity.js';
 import { User } from '../../users/entities/user.entity.js';
 import { EventStatus } from '../enums/event-status.enum.js';
 
+@Index(['status', 'startTime'])
+@Index(['organizerId', 'status', 'createdAt'])
 @Entity('events')
 export class Event {
   @PrimaryGeneratedColumn()
@@ -57,6 +61,14 @@ export class Event {
     nullable: true,
   })
   bannerUrl: string | null;
+
+  @Column({
+    name: 'seat_map_url',
+    type: 'varchar',
+    length: 500,
+    nullable: true,
+  })
+  seatMapUrl: string | null;
 
   @Column({ type: 'mediumtext' })
   description: string;
@@ -105,6 +117,9 @@ export class Event {
 
   @Column({ name: 'rejection_reason', type: 'text', nullable: true })
   rejectionReason: string | null;
+
+  @OneToMany('TicketTier', 'event')
+  ticketTiers: Relation<TicketTier[]>;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

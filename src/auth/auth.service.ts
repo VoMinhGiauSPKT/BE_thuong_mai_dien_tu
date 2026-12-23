@@ -16,6 +16,10 @@ import { isDuplicateEntryError } from '../common/utils/db-error.util.js';
 import { User } from '../users/entities/user.entity.js';
 import { OrganizerStatus } from '../users/enums/organizer-status.enum.js';
 import { serializeUser } from '../users/users.serializer.js';
+import {
+  DEFAULT_JWT_ACCESS_EXPIRES_IN,
+  DEFAULT_JWT_REFRESH_EXPIRES_IN,
+} from './auth.constants.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
 
@@ -156,14 +160,14 @@ export class AuthService {
       this.configService.getOrThrow<string>('JWT_ACCESS_SECRET');
     const accessExpiresIn = this.configService.get(
       'JWT_ACCESS_EXPIRES_IN',
-      '15m',
+      DEFAULT_JWT_ACCESS_EXPIRES_IN,
     ) as JwtSignOptions['expiresIn'];
 
     const refreshSecret =
       this.configService.getOrThrow<string>('JWT_REFRESH_SECRET');
     const refreshExpiresIn = this.configService.get(
       'JWT_REFRESH_EXPIRES_IN',
-      '7d',
+      DEFAULT_JWT_REFRESH_EXPIRES_IN,
     ) as JwtSignOptions['expiresIn'];
 
     const [accessToken, refreshToken] = await Promise.all([

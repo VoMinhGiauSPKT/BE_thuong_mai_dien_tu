@@ -38,8 +38,8 @@ export class UploadsService {
       throw new InternalServerErrorException('Thiếu cấu hình Cloudinary');
     }
 
-    if (!file) {
-      throw new BadRequestException('Vui lòng chọn tệp ảnh để tải lên');
+    if (!file || file.size === 0 || !file.buffer?.length) {
+      throw new BadRequestException('Vui lòng chọn tệp ảnh hợp lệ để tải lên');
     }
 
     if (!ALLOWED_IMAGE_MIME_TYPES.has(file.mimetype)) {

@@ -33,7 +33,10 @@ export async function paginateQuery<T extends ObjectLiteral>(
   if (query.sort) {
     for (const item of query.sort.split(',')) {
       const [field, rawDir] = item.trim().split('.');
-      const column = field ? sortColumns[field] : undefined;
+      const column =
+        field && Object.hasOwn(sortColumns, field)
+          ? sortColumns[field]
+          : undefined;
       if (!column) continue;
       const direction = rawDir?.toLowerCase() === 'asc' ? 'ASC' : 'DESC';
       qb.addOrderBy(column, direction);

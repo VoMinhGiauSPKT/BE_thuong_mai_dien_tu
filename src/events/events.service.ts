@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -9,7 +10,10 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, type SelectQueryBuilder } from 'typeorm';
 import { Category } from '../categories/entities/category.entity.js';
 import { paginateQuery, toLikePattern } from '../common/utils/query.util.js';
+import { isDuplicateEntryError } from '../common/utils/db-error.util.js';
 import { slugify } from '../common/utils/string.util.js';
+import { TicketTier } from '../tickets/entities/ticket-tier.entity.js';
+import { serializeTicketTier } from '../tickets/tickets.serializer.js';
 import { CreateEventDto } from './dto/create-event.dto.js';
 import { GetAdminEventsQueryDto } from './dto/get-admin-events-query.dto.js';
 import { GetOrganizerEventsQueryDto } from './dto/get-organizer-events-query.dto.js';
@@ -32,10 +36,36 @@ export class EventsService {
   private createEventQuery(
     organizerVisibility: 'none' | 'public' | 'admin',
   ): SelectQueryBuilder<Event> {
-    const qb = this.eventRepo
-      .createQueryBuilder('event')
-      .leftJoin('event.category', 'category')
-      .addSelect(['category.id', 'category.name', 'category.slug']);
+    const qb = this.eventRepo.createQueryBuilder('event');
+
+    if (organizerVisibility === 'public') {
+      qb.select([
+        'event.id',
+        'event.categoryId',
+        'event.organizerId',
+        'event.title',
+        'event.slug',
+        'event.bannerUrl',
+        'event.seatMapUrl',
+        'event.description',
+        'event.venueName',
+        'event.address',
+        'event.city',
+        'event.latitude',
+        'event.longitude',
+        'event.startTime',
+        'event.endTime',
+        'event.status',
+        'event.createdAt',
+        'event.updatedAt',
+      ]);
+    }
+
+    qb.leftJoin('event.category', 'category').addSelect([
+      'category.id',
+      'category.name',
+      'category.slug',
+    ]);
 
     if (organizerVisibility === 'public') {
       qb.leftJoin('event.organizer', 'organizer').addSelect([
@@ -111,33 +141,88 @@ export class EventsService {
 
     const slug = await this.generateUniqueSlug(dto.title);
 
-    const event = this.eventRepo.create({
-      categoryId: dto.categoryId,
-      organizerId,
-      approvedBy: null,
-      title: dto.title,
-      slug,
-      bannerUrl: dto.bannerUrl ?? null,
-      description: dto.description,
-      venueName: dto.venueName,
-      address: dto.address,
-      city: dto.city,
-      latitude,
-      longitude,
-      startTime: dto.startTime,
-      endTime: dto.endTime,
-      status: EventStatus.PENDING_APPROVAL,
-      rejectionReason: null,
-    });
+    if (dto.ticketTiers?.length) {
+      const seenNames = new Set<string>();
+      for (const tier of dto.ticketTiers) {
+        const key = tier.name.toLowerCase();
+        if (seenNames.has(key)) {
+          throw new ConflictException(
+            `Tên vùng vé "${tier.name}" bị trùng trong danh sách`,
+          );
+        }
+        seenNames.add(key);
+      }
+    }
 
-    const saved = await this.eventRepo.save(event);
+    const { savedEvent, savedTiers } = await this.eventRepo.manager.transaction(
+      async (manager) => {
+        const event = manager.create(Event, {
+          categoryId: dto.categoryId,
+          organizerId,
+          approvedBy: null,
+          title: dto.title,
+          slug,
+          bannerUrl: dto.bannerUrl ?? null,
+          seatMapUrl: dto.seatMapUrl ?? null,
+          description: dto.description,
+          venueName: dto.venueName,
+          address: dto.address,
+          city: dto.city,
+          latitude,
+          longitude,
+          startTime: dto.startTime,
+          endTime: dto.endTime,
+          status: EventStatus.PENDING_APPROVAL,
+          rejectionReason: null,
+        });
+
+        let createdEvent: Event;
+        try {
+          createdEvent = await manager.save(Event, event);
+        } catch (error) {
+          if (isDuplicateEntryError(error)) {
+            throw new ConflictException(
+              'Slug sự kiện bị trùng, vui lòng thử lại',
+            );
+          }
+          throw error;
+        }
+
+        let createdTiers: TicketTier[] = [];
+        if (dto.ticketTiers?.length) {
+          const tierEntities = dto.ticketTiers.map((tier) =>
+            manager.create(TicketTier, {
+              eventId: createdEvent.id,
+              name: tier.name,
+              price: tier.price,
+              totalQuantity: tier.totalQuantity,
+              soldQuantity: 0,
+            }),
+          );
+          try {
+            createdTiers = await manager.save(TicketTier, tierEntities);
+          } catch (error) {
+            if (isDuplicateEntryError(error)) {
+              throw new ConflictException(
+                'Danh sách vùng vé có tên bị trùng lặp',
+              );
+            }
+            throw error;
+          }
+        }
+
+        return { savedEvent: createdEvent, savedTiers: createdTiers };
+      },
+    );
+
     const reloaded = await this.createEventQuery('none')
-      .where('event.id = :id', { id: saved.id })
+      .where('event.id = :id', { id: savedEvent.id })
       .getOne();
 
     return {
       message: 'Đã tạo sự kiện và gửi chờ Admin duyệt',
-      event: reloaded ?? saved,
+      event: reloaded ?? savedEvent,
+      ticketTiers: savedTiers.map(serializeTicketTier),
     };
   }
 
@@ -308,20 +393,28 @@ export class EventsService {
   }
 
   async approveEvent(eventId: number, adminId: number) {
-    const event = await this.eventRepo.findOneBy({ id: eventId });
-    if (!event) {
-      throw new NotFoundException('Không tìm thấy sự kiện');
-    }
+    const saved = await this.eventRepo.manager.transaction(async (manager) => {
+      const event = await manager.findOne(Event, {
+        where: { id: eventId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!event) {
+        throw new NotFoundException('Không tìm thấy sự kiện');
+      }
 
-    if (event.status !== EventStatus.PENDING_APPROVAL) {
-      throw new BadRequestException('Sự kiện này không ở trạng thái chờ duyệt');
-    }
+      if (event.status !== EventStatus.PENDING_APPROVAL) {
+        throw new BadRequestException(
+          'Sự kiện này không ở trạng thái chờ duyệt',
+        );
+      }
 
-    event.status = EventStatus.PUBLISHED;
-    event.approvedBy = adminId;
-    event.rejectionReason = null;
+      event.status = EventStatus.PUBLISHED;
+      event.approvedBy = adminId;
+      event.rejectionReason = null;
 
-    const saved = await this.eventRepo.save(event);
+      return manager.save(Event, event);
+    });
+
     const reloaded = await this.createEventQuery('admin')
       .where('event.id = :id', { id: saved.id })
       .getOne();
@@ -333,20 +426,28 @@ export class EventsService {
   }
 
   async rejectEvent(eventId: number, dto: RejectEventDto) {
-    const event = await this.eventRepo.findOneBy({ id: eventId });
-    if (!event) {
-      throw new NotFoundException('Không tìm thấy sự kiện');
-    }
+    const saved = await this.eventRepo.manager.transaction(async (manager) => {
+      const event = await manager.findOne(Event, {
+        where: { id: eventId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!event) {
+        throw new NotFoundException('Không tìm thấy sự kiện');
+      }
 
-    if (event.status !== EventStatus.PENDING_APPROVAL) {
-      throw new BadRequestException('Sự kiện này không ở trạng thái chờ duyệt');
-    }
+      if (event.status !== EventStatus.PENDING_APPROVAL) {
+        throw new BadRequestException(
+          'Sự kiện này không ở trạng thái chờ duyệt',
+        );
+      }
 
-    event.status = EventStatus.REJECTED;
-    event.rejectionReason = dto.rejectionReason;
-    event.approvedBy = null;
+      event.status = EventStatus.REJECTED;
+      event.rejectionReason = dto.rejectionReason;
+      event.approvedBy = null;
 
-    const saved = await this.eventRepo.save(event);
+      return manager.save(Event, event);
+    });
+
     const reloaded = await this.createEventQuery('admin')
       .where('event.id = :id', { id: saved.id })
       .getOne();

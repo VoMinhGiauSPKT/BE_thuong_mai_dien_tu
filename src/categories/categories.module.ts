@@ -11,6 +11,6 @@ import { Category } from './entities/category.entity.js';
   imports: [TypeOrmModule.forFeature([Category])],
   controllers: [CategoriesController, AdminCategoriesController],
   providers: [CategoriesService],
-  exports: [TypeOrmModule, CategoriesService],
+  exports: [TypeOrmModule],
 })
 export class CategoriesModule {}

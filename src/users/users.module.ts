@@ -16,6 +16,6 @@ import { UsersService } from './users.service.js';
     OrganizerStaffController,
   ],
   providers: [UsersService],
-  exports: [TypeOrmModule, UsersService],
+  exports: [TypeOrmModule],
 })
 export class UsersModule {}

@@ -43,6 +43,16 @@ export function parseOptionalNullableNumber({ value }: { value: unknown }) {
   return value;
 }
 
+export function parseOptionalDate({ value }: { value: unknown }) {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (value instanceof Date) return value;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed === '' ? undefined : new Date(trimmed);
+  }
+  return value;
+}
+
 export function parseOptionalStringArray({ value }: { value: unknown }) {
   if (value === undefined || value === null || value === '') return undefined;
   const rawItems = Array.isArray(value)

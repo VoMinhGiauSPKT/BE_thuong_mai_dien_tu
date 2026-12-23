@@ -27,7 +27,7 @@ export class UsersService {
   constructor(
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
-  ) {}
+  ) { }
 
   // API 3: CUSTOMER gửi yêu cầu nâng cấp lên ORGANIZER
   async requestOrganizer(userId: number, dto: RequestOrganizerDto) {
@@ -63,33 +63,38 @@ export class UsersService {
 
   // API 4: ADMIN phê duyệt hoặc từ chối yêu cầu nâng cấp ORGANIZER
   async approveOrganizer(targetUserId: number, dto: ApproveOrganizerDto) {
-    const user = await this.userRepo.findOneBy({ id: targetUserId });
-    if (!user) {
-      throw new NotFoundException('Không tìm thấy người dùng');
-    }
+    const saved = await this.userRepo.manager.transaction(async (manager) => {
+      const user = await manager.findOne(User, {
+        where: { id: targetUserId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!user) {
+        throw new NotFoundException('Không tìm thấy người dùng');
+      }
 
-    if (user.organizerStatus !== OrganizerStatus.PENDING) {
-      throw new BadRequestException(
-        'Người dùng này không ở trạng thái chờ duyệt Nhà tổ chức',
-      );
-    }
-
-    if (dto.approved) {
-      if (!user.isActive) {
+      if (user.organizerStatus !== OrganizerStatus.PENDING) {
         throw new BadRequestException(
-          'Không thể phê duyệt tài khoản đang bị khóa',
+          'Người dùng này không ở trạng thái chờ duyệt Nhà tổ chức',
         );
       }
-      user.role = UserRole.ORGANIZER;
-      user.organizerStatus = OrganizerStatus.APPROVED;
-      user.organizerRejectionReason = null;
-    } else {
-      user.role = UserRole.CUSTOMER;
-      user.organizerStatus = OrganizerStatus.REJECTED;
-      user.organizerRejectionReason = dto.rejectionReason!.trim();
-    }
 
-    const saved = await this.userRepo.save(user);
+      if (dto.approved) {
+        if (!user.isActive) {
+          throw new BadRequestException(
+            'Không thể phê duyệt tài khoản đang bị khóa',
+          );
+        }
+        user.role = UserRole.ORGANIZER;
+        user.organizerStatus = OrganizerStatus.APPROVED;
+        user.organizerRejectionReason = null;
+      } else {
+        user.role = UserRole.CUSTOMER;
+        user.organizerStatus = OrganizerStatus.REJECTED;
+        user.organizerRejectionReason = dto.rejectionReason!.trim();
+      }
+
+      return manager.save(User, user);
+    });
 
     return {
       message: dto.approved
@@ -241,9 +246,9 @@ export class UsersService {
       );
     }
 
-    if (user.role === UserRole.ADMIN) {
+    if (user.role === UserRole.ADMIN || user.role === UserRole.STAFF) {
       throw new BadRequestException(
-        'Không thể thay đổi trạng thái tài khoản quản trị viên',
+        'Không thể thay đổi trạng thái tài khoản quản trị viên hoặc nhân viên tại đây',
       );
     }
 

@@ -1,5 +1,7 @@
 import { Transform, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsDate,
   IsInt,
   IsNotEmpty,
@@ -10,14 +12,22 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
 import {
+  IMAGE_URL_REGEX,
+  MAX_IMAGE_URL_LENGTH,
+} from '../../common/constants/validation.constants.js';
+import {
+  parseOptionalDate,
   parseOptionalNullableNumber,
   parseOptionalNumber,
   trimString,
   trimToNull,
 } from '../../common/utils/transform.util.js';
 import { MaxWords } from '../../common/validators/max-words.validator.js';
+import { CreateTicketTierDto } from '../../tickets/dto/create-ticket-tier.dto.js';
+import { MAX_TIERS_PER_EVENT } from '../../tickets/tickets.constants.js';
 import { MAX_EVENT_DESCRIPTION_WORDS } from '../events.constants.js';
 
 export class CreateEventDto {
@@ -35,11 +45,24 @@ export class CreateEventDto {
   @IsOptional()
   @Transform(trimToNull)
   @IsString({ message: 'bannerUrl phải là chuỗi ký tự' })
-  @MaxLength(500, { message: 'bannerUrl tối đa 500 ký tự' })
-  @Matches(/^(https?:\/\/|\/)/i, {
-    message: 'bannerUrl phải bắt đầu bằng http://, https:// hoặc /',
+  @MaxLength(MAX_IMAGE_URL_LENGTH, {
+    message: `bannerUrl tối đa ${MAX_IMAGE_URL_LENGTH} ký tự`,
+  })
+  @Matches(IMAGE_URL_REGEX, {
+    message: 'bannerUrl phải là URL http(s):// hoặc đường dẫn / hợp lệ',
   })
   bannerUrl?: string | null;
+
+  @IsOptional()
+  @Transform(trimToNull)
+  @IsString({ message: 'seatMapUrl phải là chuỗi ký tự' })
+  @MaxLength(MAX_IMAGE_URL_LENGTH, {
+    message: `seatMapUrl tối đa ${MAX_IMAGE_URL_LENGTH} ký tự`,
+  })
+  @Matches(IMAGE_URL_REGEX, {
+    message: 'seatMapUrl phải là URL http(s):// hoặc đường dẫn / hợp lệ',
+  })
+  seatMapUrl?: string | null;
 
   @Transform(trimString)
   @IsString({ message: 'Mô tả phải là chuỗi ký tự' })
@@ -80,11 +103,20 @@ export class CreateEventDto {
   @Max(180, { message: 'Kinh độ phải nhỏ hơn hoặc bằng 180' })
   longitude?: number | null;
 
-  @Type(() => Date)
+  @Transform(parseOptionalDate)
   @IsDate({ message: 'Thời gian bắt đầu không hợp lệ' })
   startTime: Date;
 
-  @Type(() => Date)
+  @Transform(parseOptionalDate)
   @IsDate({ message: 'Thời gian kết thúc không hợp lệ' })
   endTime: Date;
+
+  @IsOptional()
+  @IsArray({ message: 'Danh sách vùng vé phải là mảng' })
+  @ArrayMaxSize(MAX_TIERS_PER_EVENT, {
+    message: `Mỗi sự kiện tối đa ${MAX_TIERS_PER_EVENT} vùng vé`,
+  })
+  @ValidateNested({ each: true })
+  @Type(() => CreateTicketTierDto)
+  ticketTiers?: CreateTicketTierDto[];
 }
