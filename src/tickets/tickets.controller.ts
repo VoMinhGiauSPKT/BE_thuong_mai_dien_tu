@@ -7,6 +7,7 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Query,
 } from '@nestjs/common';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { Public } from '../common/decorators/public.decorator.js';
@@ -14,6 +15,7 @@ import { Roles } from '../common/decorators/roles.decorator.js';
 import { UserRole } from '../common/enums/user-role.enum.js';
 import type { JwtPayload } from '../common/interfaces/jwt-payload.interface.js';
 import { CreateTicketTierDto } from './dto/create-ticket-tier.dto.js';
+import { GetMyTicketEventsQueryDto } from './dto/get-my-ticket-events-query.dto.js';
 import { UpdateSeatMapDto } from './dto/update-seat-map.dto.js';
 import { UpdateTicketTierDto } from './dto/update-ticket-tier.dto.js';
 import { TicketsService } from './tickets.service.js';
@@ -93,5 +95,26 @@ export class AdminEventTicketsController {
   @Get(':eventId/tickets')
   getAdminEventTickets(@Param('eventId', ParseIntPipe) eventId: number) {
     return this.ticketsService.getAdminEventTickets(eventId);
+  }
+}
+
+@Controller('tickets')
+export class MyTicketsController {
+  constructor(private readonly ticketsService: TicketsService) {}
+
+  @Get('my-tickets/events')
+  getMyTicketEvents(
+    @CurrentUser() currentUser: JwtPayload,
+    @Query() query: GetMyTicketEventsQueryDto,
+  ) {
+    return this.ticketsService.getMyTicketEvents(currentUser.sub, query);
+  }
+
+  @Get('my-tickets')
+  getMyTickets(
+    @CurrentUser() currentUser: JwtPayload,
+    @Query('eventId', new ParseIntPipe({ optional: true })) eventId?: number,
+  ) {
+    return this.ticketsService.getMyTickets(currentUser.sub, eventId);
   }
 }

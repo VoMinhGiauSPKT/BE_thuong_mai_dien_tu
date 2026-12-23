@@ -8,13 +8,20 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository, type EntityManager } from 'typeorm';
 import { isDuplicateEntryError } from '../common/utils/db-error.util.js';
+import { toLikePattern } from '../common/utils/query.util.js';
 import { Event } from '../events/entities/event.entity.js';
 import { EventStatus } from '../events/enums/event-status.enum.js';
 import { CreateTicketTierDto } from './dto/create-ticket-tier.dto.js';
+import { GetMyTicketEventsQueryDto } from './dto/get-my-ticket-events-query.dto.js';
 import { UpdateSeatMapDto } from './dto/update-seat-map.dto.js';
 import { UpdateTicketTierDto } from './dto/update-ticket-tier.dto.js';
 import { TicketTier } from './entities/ticket-tier.entity.js';
-import { MAX_TIERS_PER_EVENT } from './tickets.constants.js';
+import { Ticket } from './entities/ticket.entity.js';
+import { TicketStatus } from './enums/ticket-status.enum.js';
+import {
+  DEFAULT_MY_TICKET_EVENTS_PER_PAGE,
+  MAX_TIERS_PER_EVENT,
+} from './tickets.constants.js';
 import { serializeTicketTier } from './tickets.serializer.js';
 
 @Injectable()
@@ -22,6 +29,8 @@ export class TicketsService {
   constructor(
     @InjectRepository(TicketTier)
     private readonly ticketTierRepo: Repository<TicketTier>,
+    @InjectRepository(Ticket)
+    private readonly ticketRepo: Repository<Ticket>,
     @InjectRepository(Event)
     private readonly eventRepo: Repository<Event>,
   ) {}
@@ -130,17 +139,13 @@ export class TicketsService {
       }
 
       event.seatMapUrl = nextSeatMapUrl;
-      const requiresReapproval =
-        event.status === EventStatus.PUBLISHED ||
-        event.status === EventStatus.REJECTED;
-
-      if (requiresReapproval) {
-        event.status = EventStatus.PENDING_APPROVAL;
-        event.approvedBy = null;
-        event.rejectionReason = null;
-      }
-
-      const saved = await manager.save(Event, event);
+      const requiresReapproval = await this.applyEventReapproval(
+        manager,
+        event,
+      );
+      const saved = requiresReapproval
+        ? event
+        : await manager.save(Event, event);
 
       const baseMessage = saved.seatMapUrl
         ? 'Đã cập nhật ảnh sơ đồ vùng'
@@ -245,6 +250,22 @@ export class TicketsService {
     dto: UpdateTicketTierDto,
   ) {
     return this.eventRepo.manager.transaction(async (manager) => {
+      const tierRef = await manager.findOne(TicketTier, {
+        where: { id: tierId },
+        select: { id: true, eventId: true },
+      });
+      if (!tierRef) {
+        throw new NotFoundException('Không tìm thấy vùng vé');
+      }
+
+      // Luôn khóa theo thứ tự Event -> TicketTier để tránh deadlock
+      const event = await this.getOwnedEventForUpdate(
+        manager,
+        tierRef.eventId,
+        organizerId,
+      );
+      this.assertEditableEvent(event);
+
       const tier = await manager.findOne(TicketTier, {
         where: { id: tierId },
         lock: { mode: 'pessimistic_write' },
@@ -252,13 +273,6 @@ export class TicketsService {
       if (!tier) {
         throw new NotFoundException('Không tìm thấy vùng vé');
       }
-
-      const event = await this.getOwnedEventForUpdate(
-        manager,
-        tier.eventId,
-        organizerId,
-      );
-      this.assertEditableEvent(event);
 
       if (
         dto.totalQuantity !== undefined &&
@@ -316,6 +330,22 @@ export class TicketsService {
   // API 5: Organizer xóa vùng vé (chỉ khi soldQuantity === 0)
   async deleteTicketTier(tierId: number, organizerId: number) {
     return this.eventRepo.manager.transaction(async (manager) => {
+      const tierRef = await manager.findOne(TicketTier, {
+        where: { id: tierId },
+        select: { id: true, eventId: true },
+      });
+      if (!tierRef) {
+        throw new NotFoundException('Không tìm thấy vùng vé');
+      }
+
+      // Luôn khóa theo thứ tự Event -> TicketTier để tránh deadlock
+      const event = await this.getOwnedEventForUpdate(
+        manager,
+        tierRef.eventId,
+        organizerId,
+      );
+      this.assertEditableEvent(event);
+
       const tier = await manager.findOne(TicketTier, {
         where: { id: tierId },
         lock: { mode: 'pessimistic_write' },
@@ -323,13 +353,6 @@ export class TicketsService {
       if (!tier) {
         throw new NotFoundException('Không tìm thấy vùng vé');
       }
-
-      const event = await this.getOwnedEventForUpdate(
-        manager,
-        tier.eventId,
-        organizerId,
-      );
-      this.assertEditableEvent(event);
 
       if (tier.soldQuantity > 0) {
         throw new BadRequestException(
@@ -389,6 +412,146 @@ export class TicketsService {
     return {
       seatMapUrl: event.seatMapUrl,
       ticketTiers,
+    };
+  }
+
+  // API 8 (Bước 4): Khách hàng lấy vé QR đã mua (hỗ trợ lọc theo eventId)
+  getMyTickets(userId: number, eventId?: number) {
+    const qb = this.ticketRepo
+      .createQueryBuilder('ticket')
+      .leftJoin('ticket.event', 'event')
+      .addSelect([
+        'event.id',
+        'event.title',
+        'event.slug',
+        'event.bannerUrl',
+        'event.startTime',
+        'event.endTime',
+        'event.venueName',
+        'event.address',
+        'event.city',
+      ])
+      .leftJoin('ticket.ticketTier', 'ticketTier')
+      .addSelect(['ticketTier.id', 'ticketTier.name', 'ticketTier.price'])
+      .leftJoin('ticket.order', 'order')
+      .addSelect(['order.id', 'order.orderCode', 'order.status', 'order.paidAt'])
+      .where('ticket.userId = :userId', { userId });
+
+    if (eventId !== undefined && Number.isInteger(eventId) && eventId > 0) {
+      qb.andWhere('ticket.eventId = :eventId', { eventId });
+    }
+
+    return qb.orderBy('ticket.createdAt', 'DESC').getMany();
+  }
+
+  // API 9: Danh sách sự kiện đã mua vé (tìm kiếm + lọc tab + phân trang ở server)
+  async getMyTicketEvents(userId: number, query: GetMyTicketEventsQueryDto) {
+    const page = query.page ?? 1;
+    const perPage = query.perPage ?? DEFAULT_MY_TICKET_EVENTS_PER_PAGE;
+    const tab = query.tab ?? 'upcoming';
+    const now = Date.now();
+
+    const qb = this.ticketRepo
+      .createQueryBuilder('ticket')
+      .leftJoin('ticket.event', 'event')
+      .addSelect([
+        'event.id',
+        'event.title',
+        'event.slug',
+        'event.bannerUrl',
+        'event.startTime',
+        'event.endTime',
+        'event.venueName',
+        'event.address',
+        'event.city',
+      ])
+      .leftJoin('ticket.ticketTier', 'ticketTier')
+      .addSelect(['ticketTier.id', 'ticketTier.name'])
+      .leftJoin('ticket.order', 'order')
+      .addSelect(['order.id', 'order.orderCode'])
+      .where('ticket.userId = :userId', { userId });
+
+    if (query.search) {
+      qb.andWhere(
+        '(event.title LIKE :searchPattern OR event.venueName LIKE :searchPattern OR event.city LIKE :searchPattern OR ticket.ticketCode LIKE :searchPattern OR order.orderCode LIKE :searchPattern)',
+        { searchPattern: toLikePattern(query.search) },
+      );
+    }
+
+    const tickets = await qb.orderBy('ticket.createdAt', 'DESC').getMany();
+
+    const groupMap = new Map<
+      number,
+      {
+        eventId: number;
+        event: Ticket['event'];
+        totalTickets: number;
+        validCount: number;
+        usedCount: number;
+        cancelledCount: number;
+        tierCountMap: Map<string, number>;
+      }
+    >();
+
+    for (const ticket of tickets) {
+      let group = groupMap.get(ticket.eventId);
+      if (!group) {
+        group = {
+          eventId: ticket.eventId,
+          event: ticket.event,
+          totalTickets: 0,
+          validCount: 0,
+          usedCount: 0,
+          cancelledCount: 0,
+          tierCountMap: new Map<string, number>(),
+        };
+        groupMap.set(ticket.eventId, group);
+      }
+
+      group.totalTickets += 1;
+      if (ticket.status === TicketStatus.VALID) group.validCount += 1;
+      else if (ticket.status === TicketStatus.USED) group.usedCount += 1;
+      else group.cancelledCount += 1;
+
+      const tierName = ticket.ticketTier?.name ?? `Vùng #${ticket.ticketTierId}`;
+      group.tierCountMap.set(
+        tierName,
+        (group.tierCountMap.get(tierName) ?? 0) + 1,
+      );
+    }
+
+    const allGroups = Array.from(groupMap.values()).filter((group) => {
+      const eventEndMs = group.event?.endTime
+        ? new Date(group.event.endTime).getTime()
+        : null;
+      const isEventEnded = eventEndMs !== null && eventEndMs < now;
+      const isUpcoming = group.validCount > 0 && !isEventEnded;
+      return tab === 'upcoming' ? isUpcoming : !isUpcoming;
+    });
+
+    const total = allGroups.length;
+    const pageCount = Math.max(1, Math.ceil(total / perPage));
+    const offset = (page - 1) * perPage;
+    const data = allGroups.slice(offset, offset + perPage).map((group) => ({
+      eventId: group.eventId,
+      event: group.event,
+      totalTickets: group.totalTickets,
+      validCount: group.validCount,
+      usedCount: group.usedCount,
+      cancelledCount: group.cancelledCount,
+      tierSummary: Array.from(group.tierCountMap.entries()).map(
+        ([name, count]) => ({ name, count }),
+      ),
+    }));
+
+    return {
+      data,
+      meta: {
+        total,
+        page,
+        perPage,
+        pageCount,
+      },
     };
   }
 }

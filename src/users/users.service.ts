@@ -27,7 +27,7 @@ export class UsersService {
   constructor(
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
-  ) { }
+  ) {}
 
   // API 3: CUSTOMER gửi yêu cầu nâng cấp lên ORGANIZER
   async requestOrganizer(userId: number, dto: RequestOrganizerDto) {

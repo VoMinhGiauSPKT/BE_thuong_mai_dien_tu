@@ -12,6 +12,7 @@ import { EventsModule } from './events/events.module.js';
 import { SearchModule } from './search/search.module.js';
 import { TicketsModule } from './tickets/tickets.module.js';
 import { UploadsModule } from './uploads/uploads.module.js';
+import { OrdersModule } from './orders/orders.module.js';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
 import { RolesGuard } from './common/guards/roles.guard.js';
 
@@ -57,6 +58,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     SearchModule,
     TicketsModule,
     UploadsModule,
+    OrdersModule,
   ],
   controllers: [AppController],
   providers: [

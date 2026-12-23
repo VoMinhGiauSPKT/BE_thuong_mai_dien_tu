@@ -1,0 +1,91 @@
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  Index,
+  JoinColumn,
+  ManyToOne,
+  OneToMany,
+  PrimaryGeneratedColumn,
+  UpdateDateColumn,
+  type Relation,
+} from 'typeorm';
+import { decimalTransformer } from '../../common/utils/typeorm-transformer.util.js';
+import { Event } from '../../events/entities/event.entity.js';
+import { User } from '../../users/entities/user.entity.js';
+import type { Ticket } from '../../tickets/entities/ticket.entity.js';
+import { OrderStatus } from '../enums/order-status.enum.js';
+import type { OrderItem } from './order-item.entity.js';
+
+@Index(['userId', 'status', 'createdAt'])
+@Index(['eventId', 'status'])
+@Entity('orders')
+export class Order {
+  @PrimaryGeneratedColumn()
+  id: number;
+
+  @Column({ name: 'order_code', type: 'varchar', length: 50, unique: true })
+  orderCode: string;
+
+  @Column({ name: 'user_id', type: 'int' })
+  userId: number;
+
+  @ManyToOne(() => User, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'user_id' })
+  user: Relation<User>;
+
+  @Column({ name: 'event_id', type: 'int' })
+  eventId: number;
+
+  @ManyToOne(() => Event, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'event_id' })
+  event: Relation<Event>;
+
+  @Column({
+    name: 'total_amount',
+    type: 'decimal',
+    precision: 15,
+    scale: 2,
+    transformer: decimalTransformer,
+  })
+  totalAmount: number;
+
+  @Index()
+  @Column({
+    type: 'enum',
+    enum: OrderStatus,
+    default: OrderStatus.PENDING,
+  })
+  status: OrderStatus;
+
+  @Column({
+    name: 'payment_method',
+    type: 'varchar',
+    length: 50,
+    default: 'MOCK',
+  })
+  paymentMethod: string;
+
+  @Column({
+    name: 'payment_ref',
+    type: 'varchar',
+    length: 255,
+    nullable: true,
+  })
+  paymentRef: string | null;
+
+  @Column({ name: 'paid_at', type: 'datetime', nullable: true })
+  paidAt: Date | null;
+
+  @OneToMany('OrderItem', 'order')
+  items: Relation<OrderItem[]>;
+
+  @OneToMany('Ticket', 'order')
+  tickets: Relation<Ticket[]>;
+
+  @CreateDateColumn({ name: 'created_at' })
+  createdAt: Date;
+
+  @UpdateDateColumn({ name: 'updated_at' })
+  updatedAt: Date;
+}
