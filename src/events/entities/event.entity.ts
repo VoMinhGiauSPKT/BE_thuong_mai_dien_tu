@@ -118,6 +118,9 @@ export class Event {
   @Column({ name: 'rejection_reason', type: 'text', nullable: true })
   rejectionReason: string | null;
 
+  @Column({ name: 'view_count', type: 'int', default: 0 })
+  viewCount: number;
+
   @OneToMany('TicketTier', 'event')
   ticketTiers: Relation<TicketTier[]>;
 

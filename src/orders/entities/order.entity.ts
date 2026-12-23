@@ -50,6 +50,26 @@ export class Order {
   })
   totalAmount: number;
 
+  @Column({
+    name: 'platform_fee',
+    type: 'decimal',
+    precision: 15,
+    scale: 2,
+    default: 0,
+    transformer: decimalTransformer,
+  })
+  platformFee: number;
+
+  @Column({
+    name: 'organizer_net_amount',
+    type: 'decimal',
+    precision: 15,
+    scale: 2,
+    default: 0,
+    transformer: decimalTransformer,
+  })
+  organizerNetAmount: number;
+
   @Index()
   @Column({
     type: 'enum',

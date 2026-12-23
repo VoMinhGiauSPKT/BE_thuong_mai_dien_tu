@@ -505,6 +505,9 @@ export class EventsService {
       throw new NotFoundException('Không tìm thấy sự kiện');
     }
 
+    void this.eventRepo.increment({ id: event.id }, 'viewCount', 1);
+    event.viewCount = (event.viewCount ?? 0) + 1;
+
     return event;
   }
 }

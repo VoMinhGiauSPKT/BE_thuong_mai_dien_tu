@@ -5,9 +5,16 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository, type SelectQueryBuilder } from 'typeorm';
+import {
+  In,
+  Repository,
+  type EntityManager,
+  type SelectQueryBuilder,
+} from 'typeorm';
 import { UserRole } from '../common/enums/user-role.enum.js';
 import { isDuplicateEntryError } from '../common/utils/db-error.util.js';
 import { paginateQuery, toLikePattern } from '../common/utils/query.util.js';
@@ -19,12 +26,15 @@ import { TicketStatus } from '../tickets/enums/ticket-status.enum.js';
 import { CreateOrderDto } from './dto/create-order.dto.js';
 import { GetAdminOrdersQueryDto } from './dto/get-admin-orders-query.dto.js';
 import { GetOrdersQueryDto } from './dto/get-orders-query.dto.js';
+import { SepayWebhookDto } from './dto/sepay-webhook.dto.js';
 import { OrderItem } from './entities/order-item.entity.js';
 import { Order } from './entities/order.entity.js';
 import { OrderStatus } from './enums/order-status.enum.js';
 import {
   DEFAULT_PAYMENT_METHOD,
   ORDER_SORT_COLUMNS,
+  PLATFORM_FEE_RATE,
+  VIETQR_PAYMENT_METHOD,
 } from './orders.constants.js';
 
 @Injectable()
@@ -34,7 +44,102 @@ export class OrdersService {
     private readonly orderRepo: Repository<Order>,
     @InjectRepository(Event)
     private readonly eventRepo: Repository<Event>,
+    private readonly configService: ConfigService,
   ) {}
+
+  private calculateFeeBreakdown(totalAmount: number) {
+    const platformFee = Number((totalAmount * PLATFORM_FEE_RATE).toFixed(2));
+    const organizerNetAmount = Number((totalAmount - platformFee).toFixed(2));
+    return { platformFee, organizerNetAmount };
+  }
+
+  private async fulfillOrderPayment(
+    manager: EntityManager,
+    order: Order,
+    paymentMethod: string,
+    paymentRef: string,
+  ): Promise<Order> {
+    const items = await manager.find(OrderItem, {
+      where: { orderId: order.id },
+      order: { ticketTierId: 'ASC' },
+    });
+    if (items.length === 0) {
+      throw new BadRequestException('Đơn hàng không có vùng vé nào');
+    }
+
+    const tierIds = items.map((item) => item.ticketTierId);
+    const tiers = await manager.find(TicketTier, {
+      where: { id: In(tierIds) },
+      lock: { mode: 'pessimistic_write' },
+    });
+    const tierMap = new Map(tiers.map((tier) => [tier.id, tier]));
+
+    const ticketsToCreate: Ticket[] = [];
+    const updatedTiers: TicketTier[] = [];
+
+    for (const item of items) {
+      const tier = tierMap.get(item.ticketTierId);
+      if (!tier) {
+        throw new BadRequestException(
+          `Không tìm thấy vùng vé "${item.tierName}"`,
+        );
+      }
+
+      const available = tier.totalQuantity - tier.soldQuantity;
+      if (available < item.quantity) {
+        throw new BadRequestException(
+          `Vùng vé "${tier.name}" đã hết hoặc chỉ còn ${available} vé`,
+        );
+      }
+
+      tier.soldQuantity += item.quantity;
+      updatedTiers.push(tier);
+
+      for (let i = 0; i < item.quantity; i++) {
+        ticketsToCreate.push(
+          manager.create(Ticket, {
+            orderId: order.id,
+            orderItemId: item.id,
+            eventId: order.eventId,
+            userId: order.userId,
+            ticketTierId: item.ticketTierId,
+            ticketCode: this.generateTicketCode(),
+            status: TicketStatus.VALID,
+            checkedInAt: null,
+            checkedInBy: null,
+          }),
+        );
+      }
+    }
+
+    if (updatedTiers.length > 0) {
+      await manager.save(TicketTier, updatedTiers);
+    }
+
+    const { platformFee, organizerNetAmount } = this.calculateFeeBreakdown(
+      Number(order.totalAmount),
+    );
+    order.platformFee = platformFee;
+    order.organizerNetAmount = organizerNetAmount;
+    order.status = OrderStatus.PAID;
+    order.paymentMethod = paymentMethod;
+    order.paymentRef = paymentRef;
+    order.paidAt = new Date();
+    await manager.save(Order, order);
+
+    try {
+      await manager.save(Ticket, ticketsToCreate);
+    } catch (error) {
+      if (isDuplicateEntryError(error)) {
+        throw new ConflictException(
+          'Không thể sinh mã vé duy nhất, vui lòng thử lại',
+        );
+      }
+      throw error;
+    }
+
+    return order;
+  }
 
   private generateOrderCode(): string {
     const now = new Date();
@@ -155,12 +260,16 @@ export class OrdersService {
         }
 
         let createdOrder: Order;
+        const { platformFee, organizerNetAmount } =
+          this.calculateFeeBreakdown(totalAmount);
         try {
           const orderEntity = manager.create(Order, {
             orderCode: this.generateOrderCode(),
             userId,
             eventId: event.id,
             totalAmount,
+            platformFee,
+            organizerNetAmount,
             status: OrderStatus.PENDING,
             paymentMethod: DEFAULT_PAYMENT_METHOD,
             paymentRef: null,
@@ -220,81 +329,12 @@ export class OrdersService {
           );
         }
 
-        const items = await manager.find(OrderItem, {
-          where: { orderId: order.id },
-          order: { ticketTierId: 'ASC' },
-        });
-        if (items.length === 0) {
-          throw new BadRequestException('Đơn hàng không có vùng vé nào');
-        }
-
-        const tierIds = items.map((item) => item.ticketTierId);
-        const tiers = await manager.find(TicketTier, {
-          where: { id: In(tierIds) },
-          lock: { mode: 'pessimistic_write' },
-        });
-        const tierMap = new Map(tiers.map((tier) => [tier.id, tier]));
-
-        const ticketsToCreate: Ticket[] = [];
-        const updatedTiers: TicketTier[] = [];
-
-        for (const item of items) {
-          const tier = tierMap.get(item.ticketTierId);
-          if (!tier) {
-            throw new BadRequestException(
-              `Không tìm thấy vùng vé "${item.tierName}"`,
-            );
-          }
-
-          const available = tier.totalQuantity - tier.soldQuantity;
-          if (available < item.quantity) {
-            throw new BadRequestException(
-              `Vùng vé "${tier.name}" đã hết hoặc chỉ còn ${available} vé`,
-            );
-          }
-
-          tier.soldQuantity += item.quantity;
-          updatedTiers.push(tier);
-
-          for (let i = 0; i < item.quantity; i++) {
-            ticketsToCreate.push(
-              manager.create(Ticket, {
-                orderId: order.id,
-                orderItemId: item.id,
-                eventId: order.eventId,
-                userId: order.userId,
-                ticketTierId: item.ticketTierId,
-                ticketCode: this.generateTicketCode(),
-                status: TicketStatus.VALID,
-                checkedInAt: null,
-                checkedInBy: null,
-              }),
-            );
-          }
-        }
-
-        if (updatedTiers.length > 0) {
-          await manager.save(TicketTier, updatedTiers);
-        }
-
-        order.status = OrderStatus.PAID;
-        order.paymentMethod = DEFAULT_PAYMENT_METHOD;
-        order.paymentRef = `MOCK-${randomBytes(4).toString('hex').toUpperCase()}`;
-        order.paidAt = new Date();
-        await manager.save(Order, order);
-
-        try {
-          await manager.save(Ticket, ticketsToCreate);
-        } catch (error) {
-          if (isDuplicateEntryError(error)) {
-            throw new ConflictException(
-              'Không thể sinh mã vé duy nhất, vui lòng thử lại',
-            );
-          }
-          throw error;
-        }
-
-        return order;
+        return this.fulfillOrderPayment(
+          manager,
+          order,
+          DEFAULT_PAYMENT_METHOD,
+          `MOCK-${randomBytes(4).toString('hex').toUpperCase()}`,
+        );
       },
     );
 
@@ -307,6 +347,115 @@ export class OrdersService {
       message: 'Thanh toán thành công và đã xuất vé QR',
       order: detail ?? paidOrder,
     };
+  }
+
+  // Bước 6A: Lấy thông tin thanh toán VietQR động cho đơn hàng
+  async getPaymentInfo(orderCode: string, userId: number) {
+    const order = await this.orderRepo.findOne({
+      where: { orderCode: orderCode.trim() },
+      select: {
+        id: true,
+        orderCode: true,
+        userId: true,
+        status: true,
+        totalAmount: true,
+      },
+    });
+
+    if (!order) {
+      throw new NotFoundException('Không tìm thấy đơn hàng');
+    }
+    if (order.userId !== userId) {
+      throw new ForbiddenException(
+        'Bạn không có quyền xem thông tin thanh toán đơn này',
+      );
+    }
+
+    const bankId = this.configService.get<string>('VIETQR_BANK_ID', 'TPB');
+    const accountNo = this.configService.get<string>('VIETQR_ACCOUNT_NO', '');
+    const accountName = this.configService.get<string>(
+      'VIETQR_ACCOUNT_NAME',
+      '',
+    );
+    const enableMockPayment =
+      this.configService.get<string>('ENABLE_MOCK_PAYMENT', 'false') === 'true';
+
+    const amount = Math.round(Number(order.totalAmount));
+    const transferContent = order.orderCode.replace(/-/g, '').toUpperCase();
+    const qrUrl = `https://img.vietqr.io/image/${bankId}-${accountNo}-compact2.png?amount=${amount}&addInfo=${encodeURIComponent(transferContent)}&accountName=${encodeURIComponent(accountName)}`;
+
+    return {
+      orderCode: order.orderCode,
+      status: order.status,
+      totalAmount: Number(order.totalAmount),
+      bankId,
+      accountNo,
+      accountName,
+      transferContent,
+      qrUrl,
+      enableMockPayment,
+    };
+  }
+
+  // Bước 6A: Webhook nhận biến động số dư tự động từ SePay
+  async handleSepayWebhook(
+    authHeader: string | undefined,
+    payload: SepayWebhookDto,
+  ) {
+    const expectedKey = this.configService.get<string>('SEPAY_API_KEY', '');
+    if (!expectedKey || authHeader !== `Apikey ${expectedKey}`) {
+      throw new UnauthorizedException('API Key không hợp lệ');
+    }
+
+    if (payload.transferType !== 'in') {
+      return { success: true, message: 'Ignored outgoing transfer' };
+    }
+
+    const normalizedContent = (payload.content ?? '')
+      .replace(/[-\s]/g, '')
+      .toUpperCase();
+    const match = normalizedContent.match(/ORD[A-Z0-9]+/);
+    if (!match) {
+      return { success: true, message: 'Order not found' };
+    }
+
+    const matchedCode = match[0];
+
+    return this.orderRepo.manager.transaction(async (manager) => {
+      const order = await manager
+        .createQueryBuilder(Order, 'order')
+        .setLock('pessimistic_write')
+        .where("REPLACE(UPPER(order.orderCode), '-', '') = :code", {
+          code: matchedCode,
+        })
+        .getOne();
+
+      if (!order) {
+        return { success: true, message: 'Order not found' };
+      }
+
+      if (order.status === OrderStatus.PAID) {
+        return { success: true, message: 'Already paid' };
+      }
+
+      if (order.status !== OrderStatus.PENDING) {
+        return { success: true, message: `Order status is ${order.status}` };
+      }
+
+      const transferAmount = Number(payload.transferAmount ?? 0);
+      if (transferAmount < Number(order.totalAmount)) {
+        return { success: true, message: 'Transfer amount is insufficient' };
+      }
+
+      await this.fulfillOrderPayment(
+        manager,
+        order,
+        VIETQR_PAYMENT_METHOD,
+        String(payload.referenceCode || payload.id || ''),
+      );
+
+      return { success: true };
+    });
   }
 
   // API 3: Hủy đơn hàng PENDING của chính mình

@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { createObserveModule } from '@nestjs/observe';
 import { AppController } from './app.controller.js';
@@ -14,6 +14,8 @@ import { TicketsModule } from './tickets/tickets.module.js';
 import { UploadsModule } from './uploads/uploads.module.js';
 import { OrdersModule } from './orders/orders.module.js';
 import { CheckInModule } from './check-in/check-in.module.js';
+import { DashboardModule } from './dashboard/dashboard.module.js';
+import { MetricsInterceptor } from './dashboard/metrics.interceptor.js';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
 import { RolesGuard } from './common/guards/roles.guard.js';
 
@@ -61,6 +63,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     UploadsModule,
     OrdersModule,
     CheckInModule,
+    DashboardModule,
   ],
   controllers: [AppController],
   providers: [
@@ -73,6 +76,10 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     {
       provide: APP_GUARD,
       useClass: RolesGuard,
+    },
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: MetricsInterceptor,
     },
   ],
 })

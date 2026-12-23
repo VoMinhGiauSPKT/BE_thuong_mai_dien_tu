@@ -7,6 +7,7 @@ import {
   AdminOrdersController,
   OrdersController,
   OrganizerOrdersController,
+  PaymentsController,
 } from './orders.controller.js';
 import { OrdersService } from './orders.service.js';
 
@@ -16,6 +17,7 @@ import { OrdersService } from './orders.service.js';
     OrdersController,
     OrganizerOrdersController,
     AdminOrdersController,
+    PaymentsController,
   ],
   providers: [OrdersService],
 })

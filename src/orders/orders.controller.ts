@@ -2,18 +2,22 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
+  HttpCode,
   Param,
   ParseIntPipe,
   Post,
   Query,
 } from '@nestjs/common';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
+import { Public } from '../common/decorators/public.decorator.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 import { UserRole } from '../common/enums/user-role.enum.js';
 import type { JwtPayload } from '../common/interfaces/jwt-payload.interface.js';
 import { CreateOrderDto } from './dto/create-order.dto.js';
 import { GetAdminOrdersQueryDto } from './dto/get-admin-orders-query.dto.js';
 import { GetOrdersQueryDto } from './dto/get-orders-query.dto.js';
+import { SepayWebhookDto } from './dto/sepay-webhook.dto.js';
 import { OrdersService } from './orders.service.js';
 
 @Controller('orders')
@@ -34,6 +38,14 @@ export class OrdersController {
     @Query() query: GetOrdersQueryDto,
   ) {
     return this.ordersService.getMyOrders(currentUser.sub, query);
+  }
+
+  @Get(':orderCode/payment-info')
+  getPaymentInfo(
+    @Param('orderCode') orderCode: string,
+    @CurrentUser() currentUser: JwtPayload,
+  ) {
+    return this.ordersService.getPaymentInfo(orderCode, currentUser.sub);
   }
 
   @Post(':orderCode/pay-mock')
@@ -92,5 +104,20 @@ export class AdminOrdersController {
   @Get()
   getAdminOrders(@Query() query: GetAdminOrdersQueryDto) {
     return this.ordersService.getAdminOrders(query);
+  }
+}
+
+@Controller('payments')
+export class PaymentsController {
+  constructor(private readonly ordersService: OrdersService) {}
+
+  @Public()
+  @HttpCode(200)
+  @Post('sepay-webhook')
+  handleSepayWebhook(
+    @Headers('authorization') authHeader: string | undefined,
+    @Body() dto: SepayWebhookDto,
+  ) {
+    return this.ordersService.handleSepayWebhook(authHeader, dto);
   }
 }
