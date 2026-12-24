@@ -10,23 +10,16 @@ import {
   OrganizerDashboardController,
 } from './dashboard.controller.js';
 import { DashboardService } from './dashboard.service.js';
-import { SecurityLog } from './entities/security-log.entity.js';
-import { SecurityLogService } from './security-log.service.js';
+import { SecurityLogsModule } from './security-logs.module.js';
 import { SystemMetricsService } from './system-metrics.service.js';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([
-      Event,
-      Order,
-      Ticket,
-      TicketTier,
-      Category,
-      SecurityLog,
-    ]),
+    TypeOrmModule.forFeature([Event, Order, Ticket, TicketTier, Category]),
+    SecurityLogsModule,
   ],
   controllers: [AdminDashboardController, OrganizerDashboardController],
-  providers: [DashboardService, SystemMetricsService, SecurityLogService],
-  exports: [SystemMetricsService, SecurityLogService],
+  providers: [DashboardService, SystemMetricsService],
+  exports: [SystemMetricsService],
 })
 export class DashboardModule {}

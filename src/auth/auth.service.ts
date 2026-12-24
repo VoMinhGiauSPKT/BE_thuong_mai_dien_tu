@@ -71,6 +71,21 @@ export class AuthService {
     }
   }
 
+  private logLoginFailure(
+    email: string,
+    detail: string,
+    severity: SecurityLogSeverity,
+    userId?: number,
+  ): void {
+    void this.securityLogService.logEvent({
+      eventType: SecurityEventType.LOGIN_FAILED,
+      severity,
+      userId,
+      actorEmail: email,
+      detail,
+    });
+  }
+
   async login(dto: LoginDto) {
     const email = dto.email.toLowerCase();
 
@@ -81,12 +96,11 @@ export class AuthService {
       .getOne();
 
     if (!user) {
-      void this.securityLogService.logEvent({
-        eventType: SecurityEventType.LOGIN_FAILED,
-        severity: SecurityLogSeverity.WARNING,
-        actorEmail: email,
-        detail: `Đăng nhập thất bại: không tìm thấy tài khoản ${email}`,
-      });
+      this.logLoginFailure(
+        email,
+        `Đăng nhập thất bại: không tìm thấy tài khoản ${email}`,
+        SecurityLogSeverity.WARNING,
+      );
       throw new UnauthorizedException('Email hoặc mật khẩu không đúng');
     }
 
@@ -95,24 +109,22 @@ export class AuthService {
       user.passwordHash,
     );
     if (!isPasswordValid) {
-      void this.securityLogService.logEvent({
-        eventType: SecurityEventType.LOGIN_FAILED,
-        severity: SecurityLogSeverity.WARNING,
-        userId: user.id,
-        actorEmail: email,
-        detail: `Đăng nhập thất bại: sai mật khẩu cho tài khoản ${email}`,
-      });
+      this.logLoginFailure(
+        email,
+        `Đăng nhập thất bại: sai mật khẩu cho tài khoản ${email}`,
+        SecurityLogSeverity.WARNING,
+        user.id,
+      );
       throw new UnauthorizedException('Email hoặc mật khẩu không đúng');
     }
 
     if (!user.isActive) {
-      void this.securityLogService.logEvent({
-        eventType: SecurityEventType.LOGIN_FAILED,
-        severity: SecurityLogSeverity.CRITICAL,
-        userId: user.id,
-        actorEmail: email,
-        detail: `Tài khoản bị khóa ${email} cố gắng đăng nhập`,
-      });
+      this.logLoginFailure(
+        email,
+        `Tài khoản bị khóa ${email} cố gắng đăng nhập`,
+        SecurityLogSeverity.CRITICAL,
+        user.id,
+      );
       throw new UnauthorizedException('Tài khoản đã bị vô hiệu hóa');
     }
 

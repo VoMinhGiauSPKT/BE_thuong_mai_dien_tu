@@ -46,6 +46,8 @@ import {
   DEFAULT_PAYMENT_METHOD,
   ORDER_SORT_COLUMNS,
   PLATFORM_FEE_RATE,
+  SUSPICIOUS_CANCEL_THRESHOLD,
+  SUSPICIOUS_CANCEL_WINDOW_HOURS,
   VIETQR_PAYMENT_METHOD,
 } from './orders.constants.js';
 
@@ -91,6 +93,94 @@ export class OrdersService {
         order.expiresAt,
       ),
     });
+  }
+
+  private assertEventOpenForSale(
+    event: Pick<Event, 'id' | 'status'> | null,
+    throwNotFound = false,
+  ): asserts event is Pick<Event, 'id' | 'status'> {
+    if (!event) {
+      if (throwNotFound) {
+        throw new NotFoundException('Không tìm thấy sự kiện');
+      }
+      throw new BadRequestException(
+        'Sự kiện hiện không mở bán vé, không thể tạo đơn hàng',
+      );
+    }
+    if (event.status !== EventStatus.PUBLISHED) {
+      throw new BadRequestException(
+        'Sự kiện hiện không mở bán vé, không thể tạo đơn hàng',
+      );
+    }
+  }
+
+  private assertTiersAvailable(
+    tierMap: Map<number, TicketTier>,
+    items: CreateOrderDto['items'],
+    eventId?: number,
+  ): void {
+    for (const item of items) {
+      const tier = tierMap.get(item.ticketTierId);
+      if (eventId !== undefined && (!tier || tier.eventId !== eventId)) {
+        throw new BadRequestException(
+          `Vùng vé #${item.ticketTierId} không thuộc sự kiện này`,
+        );
+      }
+
+      const dbAvailable = tier
+        ? Math.max(0, tier.totalQuantity - tier.soldQuantity)
+        : 0;
+      if (!tier || dbAvailable < item.quantity) {
+        throw new BadRequestException(
+          `Vùng vé "${tier?.name ?? `#${item.ticketTierId}`}" chỉ còn ${dbAvailable} vé, không đủ số lượng yêu cầu`,
+        );
+      }
+    }
+  }
+
+  private async getOrderTierIds(
+    manager: EntityManager,
+    orderId: number,
+  ): Promise<number[]> {
+    const items = await manager.find(OrderItem, {
+      where: { orderId },
+      select: { ticketTierId: true },
+    });
+    return items.map((item) => item.ticketTierId);
+  }
+
+  private async recordOrderCancellationLog(
+    userId: number,
+    orderCode: string,
+  ): Promise<void> {
+    try {
+      const sinceWindow = new Date(
+        Date.now() - SUSPICIOUS_CANCEL_WINDOW_HOURS * 60 * 60 * 1000,
+      );
+      const recentCancelCount = await this.orderRepo
+        .createQueryBuilder('o')
+        .where('o.userId = :userId', { userId })
+        .andWhere('o.status = :cancelled', { cancelled: OrderStatus.CANCELLED })
+        .andWhere('o.updatedAt >= :sinceWindow', { sinceWindow })
+        .getCount();
+
+      const isSuspicious = recentCancelCount >= SUSPICIOUS_CANCEL_THRESHOLD;
+      await this.securityLogService.logEvent({
+        eventType: isSuspicious
+          ? SecurityEventType.SUSPICIOUS_CANCEL_SPIKE
+          : SecurityEventType.ORDER_CANCELLED,
+        severity: isSuspicious
+          ? SecurityLogSeverity.CRITICAL
+          : SecurityLogSeverity.INFO,
+        userId,
+        targetCode: orderCode,
+        detail: isSuspicious
+          ? `Phát hiện hủy đơn bất thường: User #${userId} đã hủy ${recentCancelCount} đơn trong ${SUSPICIOUS_CANCEL_WINDOW_HOURS}h (đơn mới nhất: ${orderCode})`
+          : `Người dùng #${userId} hủy đơn hàng chờ thanh toán ${orderCode}`,
+      });
+    } catch {
+      // Không chặn luồng chính nếu ghi log bảo mật thất bại
+    }
   }
 
   private calculateFeeBreakdown(totalAmount: number) {
@@ -250,20 +340,14 @@ export class OrdersService {
       where: { id: dto.eventId },
       select: { id: true, status: true, title: true },
     });
-    if (!event) {
-      throw new NotFoundException('Không tìm thấy sự kiện');
-    }
-    if (event.status !== EventStatus.PUBLISHED) {
-      throw new BadRequestException(
-        'Sự kiện hiện không mở bán vé, không thể tạo đơn hàng',
-      );
-    }
+    this.assertEventOpenForSale(event, true);
 
     const tierIds = sortedItems.map((item) => item.ticketTierId);
     const tiers = await this.orderRepo.manager.find(TicketTier, {
       where: { id: In(tierIds) },
     });
     const tierMap = new Map(tiers.map((tier) => [tier.id, tier]));
+    this.assertTiersAvailable(tierMap, sortedItems, event.id);
 
     let totalAmount = 0;
     const holdItems: HoldReservationItem[] = [];
@@ -276,19 +360,8 @@ export class OrdersService {
     }> = [];
 
     for (const item of sortedItems) {
-      const tier = tierMap.get(item.ticketTierId);
-      if (!tier || tier.eventId !== event.id) {
-        throw new BadRequestException(
-          `Vùng vé #${item.ticketTierId} không thuộc sự kiện này`,
-        );
-      }
-
+      const tier = tierMap.get(item.ticketTierId)!;
       const dbAvailable = Math.max(0, tier.totalQuantity - tier.soldQuantity);
-      if (dbAvailable < item.quantity) {
-        throw new BadRequestException(
-          `Vùng vé "${tier.name}" chỉ còn ${dbAvailable} vé, không đủ số lượng yêu cầu`,
-        );
-      }
 
       holdItems.push({
         ticketTierId: tier.id,
@@ -326,27 +399,13 @@ export class OrdersService {
           where: { id: dto.eventId },
           select: { id: true, status: true },
         });
-        if (!freshEvent || freshEvent.status !== EventStatus.PUBLISHED) {
-          throw new BadRequestException(
-            'Sự kiện hiện không mở bán vé, không thể tạo đơn hàng',
-          );
-        }
+        this.assertEventOpenForSale(freshEvent);
 
         const freshTiers = await manager.find(TicketTier, {
           where: { id: In(tierIds) },
         });
         const freshTierMap = new Map(freshTiers.map((t) => [t.id, t]));
-        for (const item of sortedItems) {
-          const tier = freshTierMap.get(item.ticketTierId);
-          const dbAvailable = tier
-            ? Math.max(0, tier.totalQuantity - tier.soldQuantity)
-            : 0;
-          if (!tier || dbAvailable < item.quantity) {
-            throw new BadRequestException(
-              `Vùng vé "${tier?.name ?? `#${item.ticketTierId}`}" chỉ còn ${dbAvailable} vé, không đủ số lượng yêu cầu`,
-            );
-          }
-        }
+        this.assertTiersAvailable(freshTierMap, sortedItems);
 
         let createdOrder: Order;
         const { platformFee, organizerNetAmount } =
@@ -425,14 +484,11 @@ export class OrdersService {
         if (order.expiresAt && order.expiresAt.getTime() < Date.now()) {
           order.status = OrderStatus.CANCELLED;
           await manager.save(Order, order);
-          const items = await manager.find(OrderItem, {
-            where: { orderId: order.id },
-            select: { ticketTierId: true },
-          });
+          const tierIds = await this.getOrderTierIds(manager, order.id);
           return {
             expired: true as const,
             order,
-            tierIds: items.map((item) => item.ticketTierId),
+            tierIds,
           };
         }
 
@@ -653,44 +709,17 @@ export class OrdersService {
 
         order.status = OrderStatus.CANCELLED;
         const saved = await manager.save(Order, order);
-        const items = await manager.find(OrderItem, {
-          where: { orderId: saved.id },
-          select: { ticketTierId: true },
-        });
+        const tierIds = await this.getOrderTierIds(manager, saved.id);
 
         return {
           cancelled: saved,
-          tierIds: items.map((item) => item.ticketTierId),
+          tierIds,
         };
       },
     );
 
     await this.orderHoldService.releaseHolds(cancelled.orderCode, tierIds);
-
-    const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    const recentCancelCount = await this.orderRepo
-      .createQueryBuilder('o')
-      .where('o.userId = :userId', { userId })
-      .andWhere('o.status = :cancelled', { cancelled: OrderStatus.CANCELLED })
-      .andWhere('o.updatedAt >= :since24h', { since24h })
-      .getCount();
-
-    void this.securityLogService.logEvent({
-      eventType:
-        recentCancelCount >= 3
-          ? SecurityEventType.SUSPICIOUS_CANCEL_SPIKE
-          : SecurityEventType.ORDER_CANCELLED,
-      severity:
-        recentCancelCount >= 3
-          ? SecurityLogSeverity.CRITICAL
-          : SecurityLogSeverity.INFO,
-      userId,
-      targetCode: cancelled.orderCode,
-      detail:
-        recentCancelCount >= 3
-          ? `Phát hiện hủy đơn bất thường: User #${userId} đã hủy ${recentCancelCount} đơn trong 24h (đơn mới nhất: ${cancelled.orderCode})`
-          : `Người dùng #${userId} hủy đơn hàng chờ thanh toán ${cancelled.orderCode}`,
-    });
+    void this.recordOrderCancellationLog(userId, cancelled.orderCode);
 
     return {
       message: 'Đã hủy đơn hàng',

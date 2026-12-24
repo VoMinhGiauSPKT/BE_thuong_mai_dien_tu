@@ -15,6 +15,11 @@ import { Ticket } from '../tickets/entities/ticket.entity.js';
 import { TicketStatus } from '../tickets/enums/ticket-status.enum.js';
 import {
   DEFAULT_DASHBOARD_DAYS,
+  DEFAULT_VIETNAM_CENTER_COORDS,
+  FALLBACK_CITY_COORDS,
+  RECENT_ALERTS_LIMIT,
+  SUSPICIOUS_USERS_LIMIT,
+  SUSPICIOUS_USERS_MIN_CANCELS,
   TOP_EVENTS_LIMIT,
 } from './dashboard.constants.js';
 import {
@@ -24,17 +29,6 @@ import {
 import { SecurityLog } from './entities/security-log.entity.js';
 import { SecurityEventType } from './enums/security-event-type.enum.js';
 import { SystemMetricsService } from './system-metrics.service.js';
-
-const FALLBACK_CITY_COORDS: Record<string, [number, number]> = {
-  'TP. Hồ Chí Minh': [10.7769, 106.7009],
-  'Hồ Chí Minh': [10.7769, 106.7009],
-  'Hà Nội': [21.0285, 105.8542],
-  'Đà Nẵng': [16.0544, 108.2022],
-  'Đà Lạt': [11.9404, 108.4583],
-  'Cần Thơ': [10.0452, 105.7469],
-  'Hải Phòng': [20.8449, 106.6881],
-  Huế: [16.4637, 107.5909],
-};
 
 @Injectable()
 export class DashboardService {
@@ -92,6 +86,101 @@ export class DashboardService {
       qb.andWhere(`${alias}.city = :filterCity`, { filterCity: city });
     }
     return qb;
+  }
+
+  private buildGeoBreakdown(
+    geoOrdersRows: Record<string, string>[],
+    geoTicketsRows: Array<{ city: string; ticketsSold: string }>,
+  ) {
+    const geoTicketMap = new Map(
+      geoTicketsRows.map((r) => [r.city, Number(r.ticketsSold ?? 0)]),
+    );
+
+    return geoOrdersRows
+      .filter((row) => Boolean(row.city))
+      .map((row) => {
+        const fallback =
+          FALLBACK_CITY_COORDS[row.city] ?? DEFAULT_VIETNAM_CENTER_COORDS;
+        const lat = Number(row.latitude);
+        const lng = Number(row.longitude);
+        return {
+          city: row.city,
+          latitude: Number.isFinite(lat) && lat !== 0 ? lat : fallback[0],
+          longitude: Number.isFinite(lng) && lng !== 0 ? lng : fallback[1],
+          ordersCount: Number(row.ordersCount ?? 0),
+          paidOrdersCount: Number(row.paidOrdersCount ?? 0),
+          cancelledOrdersCount: Number(row.cancelledOrdersCount ?? 0),
+          ticketsSold: geoTicketMap.get(row.city) ?? 0,
+          revenue: Number(row.revenue ?? 0),
+        };
+      });
+  }
+
+  private buildSafetySummary(params: {
+    cancelRate: number;
+    paymentFailureRate: number;
+    suspiciousUsersRows: Record<string, string>[];
+    securityByTypeRows: Array<{
+      eventType: string;
+      severity: string;
+      count: string;
+    }>;
+    recentAlerts: SecurityLog[];
+  }) {
+    const countSecurity = (type: SecurityEventType) =>
+      params.securityByTypeRows
+        .filter((row) => row.eventType === type)
+        .reduce((sum, row) => sum + Number(row.count), 0);
+
+    const securityByTypeMap = new Map<
+      string,
+      { eventType: string; count: number; severity: string }
+    >();
+    for (const row of params.securityByTypeRows) {
+      const existing = securityByTypeMap.get(row.eventType);
+      if (existing) {
+        existing.count += Number(row.count);
+        if (row.severity === 'CRITICAL') {
+          existing.severity = 'CRITICAL';
+        }
+      } else {
+        securityByTypeMap.set(row.eventType, {
+          eventType: row.eventType,
+          count: Number(row.count),
+          severity: row.severity,
+        });
+      }
+    }
+
+    return {
+      cancelRate: params.cancelRate,
+      paymentFailureRate: params.paymentFailureRate,
+      failedLoginsCount: countSecurity(SecurityEventType.LOGIN_FAILED),
+      duplicateCheckinsCount: countSecurity(
+        SecurityEventType.CHECKIN_DUPLICATE,
+      ),
+      invalidCheckinsCount: countSecurity(SecurityEventType.CHECKIN_INVALID),
+      paymentFailedCount: countSecurity(SecurityEventType.PAYMENT_FAILED),
+      suspiciousUsers: params.suspiciousUsersRows.map((row) => ({
+        userId: Number(row.userId),
+        fullName: row.fullName,
+        email: row.email,
+        totalOrders: Number(row.totalOrders),
+        cancelledCount: Number(row.cancelledCount),
+      })),
+      securityByType: Array.from(securityByTypeMap.values()).sort(
+        (a, b) => b.count - a.count,
+      ),
+      recentAlerts: params.recentAlerts.map((item) => ({
+        id: item.id,
+        eventType: item.eventType,
+        severity: item.severity,
+        actorEmail: item.actorEmail,
+        targetCode: item.targetCode,
+        detail: item.detail,
+        createdAt: item.createdAt,
+      })),
+    };
   }
 
   getSystemHealth() {
@@ -352,9 +441,11 @@ export class DashboardService {
         .groupBy('buyer.id')
         .addGroupBy('buyer.fullName')
         .addGroupBy('buyer.email')
-        .having('cancelledCount >= 2')
+        .having('cancelledCount >= :minCancels', {
+          minCancels: SUSPICIOUS_USERS_MIN_CANCELS,
+        })
         .orderBy('cancelledCount', 'DESC')
-        .limit(8)
+        .limit(SUSPICIOUS_USERS_LIMIT)
         .getRawMany<Record<string, string>>(),
 
       this.securityLogRepo
@@ -372,7 +463,7 @@ export class DashboardService {
 
       this.securityLogRepo.find({
         order: { createdAt: 'DESC' },
-        take: 10,
+        take: RECENT_ALERTS_LIMIT,
       }),
 
       this.categoryRepo.find({
@@ -438,51 +529,17 @@ export class DashboardService {
       };
     });
 
-    const geoTicketMap = new Map(
-      geoTicketsRows.map((r) => [r.city, Number(r.ticketsSold ?? 0)]),
-    );
-    const geoBreakdown = geoOrdersRows
-      .filter((row) => Boolean(row.city))
-      .map((row) => {
-        const fallback = FALLBACK_CITY_COORDS[row.city] ?? [16.0471, 108.2068];
-        const lat = Number(row.latitude);
-        const lng = Number(row.longitude);
-        return {
-          city: row.city,
-          latitude: Number.isFinite(lat) && lat !== 0 ? lat : fallback[0],
-          longitude: Number.isFinite(lng) && lng !== 0 ? lng : fallback[1],
-          ordersCount: Number(row.ordersCount ?? 0),
-          paidOrdersCount: Number(row.paidOrdersCount ?? 0),
-          cancelledOrdersCount: Number(row.cancelledOrdersCount ?? 0),
-          ticketsSold: geoTicketMap.get(row.city) ?? 0,
-          revenue: Number(row.revenue ?? 0),
-        };
-      });
-
-    const countSecurity = (type: SecurityEventType) =>
-      securityByTypeRows
-        .filter((row) => row.eventType === type)
-        .reduce((sum, row) => sum + Number(row.count), 0);
-
-    const securityByTypeMap = new Map<
-      string,
-      { eventType: string; count: number; severity: string }
-    >();
-    for (const row of securityByTypeRows) {
-      const existing = securityByTypeMap.get(row.eventType);
-      if (existing) {
-        existing.count += Number(row.count);
-        if (row.severity === 'CRITICAL') {
-          existing.severity = 'CRITICAL';
-        }
-      } else {
-        securityByTypeMap.set(row.eventType, {
-          eventType: row.eventType,
-          count: Number(row.count),
-          severity: row.severity,
-        });
-      }
-    }
+    const geoBreakdown = this.buildGeoBreakdown(geoOrdersRows, geoTicketsRows);
+    const safety = this.buildSafetySummary({
+      cancelRate,
+      paymentFailureRate:
+        totalOrdersCreated > 0
+          ? Number((100 - paymentSuccessRate).toFixed(2))
+          : 0,
+      suspiciousUsersRows,
+      securityByTypeRows,
+      recentAlerts,
+    });
 
     return {
       days,
@@ -546,38 +603,7 @@ export class DashboardService {
         platformFee: Number(row.platformFee),
         netPayout: Number(row.netPayout),
       })),
-      safety: {
-        cancelRate,
-        paymentFailureRate:
-          totalOrdersCreated > 0
-            ? Number((100 - paymentSuccessRate).toFixed(2))
-            : 0,
-        failedLoginsCount: countSecurity(SecurityEventType.LOGIN_FAILED),
-        duplicateCheckinsCount: countSecurity(
-          SecurityEventType.CHECKIN_DUPLICATE,
-        ),
-        invalidCheckinsCount: countSecurity(SecurityEventType.CHECKIN_INVALID),
-        paymentFailedCount: countSecurity(SecurityEventType.PAYMENT_FAILED),
-        suspiciousUsers: suspiciousUsersRows.map((row) => ({
-          userId: Number(row.userId),
-          fullName: row.fullName,
-          email: row.email,
-          totalOrders: Number(row.totalOrders),
-          cancelledCount: Number(row.cancelledCount),
-        })),
-        securityByType: Array.from(securityByTypeMap.values()).sort(
-          (a, b) => b.count - a.count,
-        ),
-        recentAlerts: recentAlerts.map((item) => ({
-          id: item.id,
-          eventType: item.eventType,
-          severity: item.severity,
-          actorEmail: item.actorEmail,
-          targetCode: item.targetCode,
-          detail: item.detail,
-          createdAt: item.createdAt,
-        })),
-      },
+      safety,
     };
   }
 
@@ -609,16 +635,30 @@ export class DashboardService {
       .innerJoin('order.event', 'event')
       .where('event.organizerId = :organizerId', { organizerId });
 
-    if (query.eventId !== undefined) {
-      orderQb.andWhere('order.eventId = :eventId', { eventId: query.eventId });
-    }
-
     const eventQb = this.eventRepo
       .createQueryBuilder('event')
       .where('event.organizerId = :organizerId', { organizerId });
 
+    const ticketQb = this.ticketRepo
+      .createQueryBuilder('ticket')
+      .innerJoin('ticket.event', 'event')
+      .where('event.organizerId = :organizerId', { organizerId })
+      .andWhere('ticket.status IN (:...sold)', {
+        sold: [TicketStatus.VALID, TicketStatus.USED],
+      });
+
+    const tierQb = this.ticketTierRepo
+      .createQueryBuilder('tier')
+      .innerJoin('tier.event', 'event')
+      .where('event.organizerId = :organizerId', { organizerId });
+
     if (query.eventId !== undefined) {
+      orderQb.andWhere('order.eventId = :eventId', { eventId: query.eventId });
       eventQb.andWhere('event.id = :eventId', { eventId: query.eventId });
+      ticketQb.andWhere('ticket.eventId = :eventId', {
+        eventId: query.eventId,
+      });
+      tierQb.andWhere('tier.eventId = :eventId', { eventId: query.eventId });
     }
 
     const [
@@ -648,17 +688,7 @@ export class DashboardService {
         .select('COALESCE(SUM(event.viewCount), 0)', 'totalViews')
         .getRawOne<{ totalViews: string }>(),
 
-      this.ticketRepo
-        .createQueryBuilder('ticket')
-        .innerJoin('ticket.event', 'event')
-        .where('event.organizerId = :organizerId', { organizerId })
-        .andWhere(
-          query.eventId !== undefined ? 'ticket.eventId = :eventId' : '1=1',
-          { eventId: query.eventId },
-        )
-        .andWhere('ticket.status IN (:...sold)', {
-          sold: [TicketStatus.VALID, TicketStatus.USED],
-        })
+      ticketQb
         .select([
           'COUNT(ticket.id) AS totalTicketsSold',
           `SUM(CASE WHEN ticket.status = :used THEN 1 ELSE 0 END) AS totalCheckedIn`,
@@ -679,14 +709,7 @@ export class DashboardService {
         .groupBy(`DATE_FORMAT(order.createdAt, '%Y-%m-%d')`)
         .getRawMany<Record<string, string>>(),
 
-      this.ticketTierRepo
-        .createQueryBuilder('tier')
-        .innerJoin('tier.event', 'event')
-        .where('event.organizerId = :organizerId', { organizerId })
-        .andWhere(
-          query.eventId !== undefined ? 'tier.eventId = :eventId' : '1=1',
-          { eventId: query.eventId },
-        )
+      tierQb
         .select([
           'tier.name AS tierName',
           'COALESCE(SUM(tier.soldQuantity), 0) AS soldQuantity',

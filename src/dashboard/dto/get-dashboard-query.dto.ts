@@ -6,14 +6,16 @@ import {
 } from '../../common/utils/transform.util.js';
 import { ALLOWED_DASHBOARD_DAYS } from '../dashboard.constants.js';
 
-export class GetAdminDashboardQueryDto {
+export class BaseDashboardQueryDto {
   @IsOptional()
   @Transform(parseOptionalNumber)
   @IsIn(ALLOWED_DASHBOARD_DAYS, {
     message: 'days chỉ hỗ trợ 7, 30 hoặc 90',
   })
   days?: number;
+}
 
+export class GetAdminDashboardQueryDto extends BaseDashboardQueryDto {
   @IsOptional()
   @Transform(parseOptionalNumber)
   @IsInt({ message: 'categoryId phải là số nguyên' })
@@ -26,14 +28,7 @@ export class GetAdminDashboardQueryDto {
   city?: string;
 }
 
-export class GetOrganizerDashboardQueryDto {
-  @IsOptional()
-  @Transform(parseOptionalNumber)
-  @IsIn(ALLOWED_DASHBOARD_DAYS, {
-    message: 'days chỉ hỗ trợ 7, 30 hoặc 90',
-  })
-  days?: number;
-
+export class GetOrganizerDashboardQueryDto extends BaseDashboardQueryDto {
   @IsOptional()
   @Transform(parseOptionalNumber)
   @IsInt({ message: 'eventId phải là số nguyên' })

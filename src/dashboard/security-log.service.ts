@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { paginateQuery, toLikePattern } from '../common/utils/query.util.js';
+import { SECURITY_LOG_SORT_COLUMNS } from './dashboard.constants.js';
 import { GetSecurityLogsQueryDto } from './dto/get-security-logs-query.dto.js';
 import { SecurityLog } from './entities/security-log.entity.js';
 import {
@@ -18,13 +19,6 @@ export interface RecordSecurityLogInput {
   ipAddress?: string | null;
   detail: string;
 }
-
-const SECURITY_LOG_SORT_COLUMNS: Record<string, string> = {
-  id: 'log.id',
-  eventType: 'log.eventType',
-  severity: 'log.severity',
-  createdAt: 'log.createdAt',
-};
 
 @Injectable()
 export class SecurityLogService {

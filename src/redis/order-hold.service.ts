@@ -4,6 +4,11 @@ import {
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import {
+  HOLD_TTL_BUFFER_MS,
+  TIER_HOLD_QTY_KEY_PREFIX,
+  TIER_HOLDS_KEY_PREFIX,
+} from './redis.constants.js';
 import { RedisService } from './redis.service.js';
 
 export interface HoldReservationItem {
@@ -37,7 +42,7 @@ local orderCode = ARGV[1]
 local now = tonumber(ARGV[2])
 local expireAt = tonumber(ARGV[3])
 local count = tonumber(ARGV[4])
-local ttlMs = math.max(60000, (expireAt - now) + 60000)
+local ttlMs = math.max(${HOLD_TTL_BUFFER_MS}, (expireAt - now) + ${HOLD_TTL_BUFFER_MS})
 
 for i = 1, count do
   local zkey = KEYS[(i - 1) * 2 + 1]
@@ -113,9 +118,16 @@ export class OrderHoldService {
   private buildTierKeys(tierIds: number[]): string[] {
     const keys: string[] = [];
     for (const tierId of tierIds) {
-      keys.push(`tier:holds:${tierId}`, `tier:hold_qty:${tierId}`);
+      keys.push(
+        `${TIER_HOLDS_KEY_PREFIX}${tierId}`,
+        `${TIER_HOLD_QTY_KEY_PREFIX}${tierId}`,
+      );
     }
     return keys;
+  }
+
+  private formatError(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
   }
 
   async reserveHolds(
@@ -149,7 +161,7 @@ export class OrderHoldService {
       );
     } catch (error) {
       this.logger.error(
-        `Failed to reserve holds in Redis for ${orderCode}: ${error instanceof Error ? error.message : String(error)}`,
+        `Failed to reserve holds in Redis for ${orderCode}: ${this.formatError(error)}`,
       );
       throw new ServiceUnavailableException(
         'Hệ thống giữ vé tạm thời bận, vui lòng thử lại',
@@ -182,7 +194,7 @@ export class OrderHoldService {
       await client.eval(RELEASE_HOLDS_LUA, keys.length, ...keys, orderCode);
     } catch (error) {
       this.logger.warn(
-        `Failed to release holds in Redis for ${orderCode}: ${error instanceof Error ? error.message : String(error)}`,
+        `Failed to release holds in Redis for ${orderCode}: ${this.formatError(error)}`,
       );
     }
   }
@@ -211,7 +223,7 @@ export class OrderHoldService {
       }
     } catch (error) {
       this.logger.warn(
-        `Failed to read held quantities from Redis: ${error instanceof Error ? error.message : String(error)}`,
+        `Failed to read held quantities from Redis: ${this.formatError(error)}`,
       );
     }
 

@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Redis } from 'ioredis';
+import { REDIS_MAX_RETRIES_PER_REQUEST } from './redis.constants.js';
 
 @Injectable()
 export class RedisService implements OnModuleDestroy {
@@ -23,7 +24,7 @@ export class RedisService implements OnModuleDestroy {
     }
 
     this.client = new Redis(redisUrl, {
-      maxRetriesPerRequest: 3,
+      maxRetriesPerRequest: REDIS_MAX_RETRIES_PER_REQUEST,
       enableReadyCheck: true,
     });
 

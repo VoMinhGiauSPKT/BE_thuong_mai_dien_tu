@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { DashboardModule } from '../dashboard/dashboard.module.js';
+import { SecurityLogsModule } from '../dashboard/security-logs.module.js';
 import { Event } from '../events/entities/event.entity.js';
 import { TicketTier } from '../tickets/entities/ticket-tier.entity.js';
 import { Ticket } from '../tickets/entities/ticket.entity.js';
@@ -11,7 +11,7 @@ import { CheckInService } from './check-in.service.js';
 @Module({
   imports: [
     TypeOrmModule.forFeature([Event, Ticket, TicketTier, User]),
-    DashboardModule,
+    SecurityLogsModule,
   ],
   controllers: [CheckInController],
   providers: [CheckInService],

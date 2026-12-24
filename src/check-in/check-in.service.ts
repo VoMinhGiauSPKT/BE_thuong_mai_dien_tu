@@ -325,6 +325,23 @@ export class CheckInService {
     };
   }
 
+  private logScanAnomaly(
+    currentUser: JwtPayload,
+    ticketCode: string,
+    eventType: SecurityEventType,
+    severity: SecurityLogSeverity,
+    detail: string,
+  ): void {
+    void this.securityLogService.logEvent({
+      eventType,
+      severity,
+      userId: currentUser.sub,
+      actorEmail: currentUser.email,
+      targetCode: ticketCode,
+      detail,
+    });
+  }
+
   // API 3: Quét QR hoặc nhập mã thủ công để check-in (khóa dòng pessimistic_write)
   async scanTicket(dto: ScanTicketDto, currentUser: JwtPayload) {
     await this.assertEventAccess(dto.eventId, currentUser);
@@ -337,14 +354,13 @@ export class CheckInService {
       });
 
       if (!ticket) {
-        void this.securityLogService.logEvent({
-          eventType: SecurityEventType.CHECKIN_INVALID,
-          severity: SecurityLogSeverity.WARNING,
-          userId: currentUser.sub,
-          actorEmail: currentUser.email,
-          targetCode: normalizedCode,
-          detail: `Quét mã vé không tồn tại "${normalizedCode}" tại sự kiện #${dto.eventId}`,
-        });
+        this.logScanAnomaly(
+          currentUser,
+          normalizedCode,
+          SecurityEventType.CHECKIN_INVALID,
+          SecurityLogSeverity.WARNING,
+          `Quét mã vé không tồn tại "${normalizedCode}" tại sự kiện #${dto.eventId}`,
+        );
         throw new NotFoundException({
           code: 'TICKET_NOT_FOUND',
           message: 'Mã vé không tồn tại',
@@ -352,14 +368,13 @@ export class CheckInService {
       }
 
       if (ticket.eventId !== dto.eventId) {
-        void this.securityLogService.logEvent({
-          eventType: SecurityEventType.CHECKIN_INVALID,
-          severity: SecurityLogSeverity.WARNING,
-          userId: currentUser.sub,
-          actorEmail: currentUser.email,
-          targetCode: normalizedCode,
-          detail: `Quét vé sai sự kiện: vé "${normalizedCode}" thuộc sự kiện #${ticket.eventId} nhưng quét tại #${dto.eventId}`,
-        });
+        this.logScanAnomaly(
+          currentUser,
+          normalizedCode,
+          SecurityEventType.CHECKIN_INVALID,
+          SecurityLogSeverity.WARNING,
+          `Quét vé sai sự kiện: vé "${normalizedCode}" thuộc sự kiện #${ticket.eventId} nhưng quét tại #${dto.eventId}`,
+        );
         throw new BadRequestException({
           code: 'WRONG_EVENT',
           message: 'Vé này thuộc sự kiện khác',
@@ -367,14 +382,13 @@ export class CheckInService {
       }
 
       if (ticket.status === TicketStatus.CANCELLED) {
-        void this.securityLogService.logEvent({
-          eventType: SecurityEventType.CHECKIN_INVALID,
-          severity: SecurityLogSeverity.WARNING,
-          userId: currentUser.sub,
-          actorEmail: currentUser.email,
-          targetCode: normalizedCode,
-          detail: `Quét vé đã bị hủy "${normalizedCode}" tại sự kiện #${dto.eventId}`,
-        });
+        this.logScanAnomaly(
+          currentUser,
+          normalizedCode,
+          SecurityEventType.CHECKIN_INVALID,
+          SecurityLogSeverity.WARNING,
+          `Quét vé đã bị hủy "${normalizedCode}" tại sự kiện #${dto.eventId}`,
+        );
         throw new BadRequestException({
           code: 'TICKET_CANCELLED',
           message: 'Vé đã bị hủy',
@@ -382,14 +396,13 @@ export class CheckInService {
       }
 
       if (ticket.status === TicketStatus.USED) {
-        void this.securityLogService.logEvent({
-          eventType: SecurityEventType.CHECKIN_DUPLICATE,
-          severity: SecurityLogSeverity.CRITICAL,
-          userId: currentUser.sub,
-          actorEmail: currentUser.email,
-          targetCode: normalizedCode,
-          detail: `Cảnh báo quét trùng vé đã sử dụng "${normalizedCode}" tại sự kiện #${dto.eventId}`,
-        });
+        this.logScanAnomaly(
+          currentUser,
+          normalizedCode,
+          SecurityEventType.CHECKIN_DUPLICATE,
+          SecurityLogSeverity.CRITICAL,
+          `Cảnh báo quét trùng vé đã sử dụng "${normalizedCode}" tại sự kiện #${dto.eventId}`,
+        );
         const timeText = ticket.checkedInAt
           ? this.formatShortDateTime(ticket.checkedInAt)
           : '';
