@@ -60,7 +60,8 @@ export class OrdersService {
     private readonly eventRepo: Repository<Event>,
     private readonly configService: ConfigService,
     private readonly orderHoldService: OrderHoldService,
-  ) { }
+    private readonly securityLogService: SecurityLogService,
+  ) {}
 
   private getHoldDurationMs(): number {
     const raw = Number(
@@ -588,6 +589,13 @@ export class OrdersService {
 
         const transferAmount = Number(payload.transferAmount ?? 0);
         if (transferAmount < Number(order.totalAmount)) {
+          void this.securityLogService.logEvent({
+            eventType: SecurityEventType.PAYMENT_FAILED,
+            severity: SecurityLogSeverity.WARNING,
+            userId: order.userId,
+            targetCode: order.orderCode,
+            detail: `Chuyển khoản thiếu tiền cho đơn ${order.orderCode}: nhận ${transferAmount} / cần ${Number(order.totalAmount)}`,
+          });
           return {
             response: {
               success: true,
@@ -658,6 +666,31 @@ export class OrdersService {
     );
 
     await this.orderHoldService.releaseHolds(cancelled.orderCode, tierIds);
+
+    const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const recentCancelCount = await this.orderRepo
+      .createQueryBuilder('o')
+      .where('o.userId = :userId', { userId })
+      .andWhere('o.status = :cancelled', { cancelled: OrderStatus.CANCELLED })
+      .andWhere('o.updatedAt >= :since24h', { since24h })
+      .getCount();
+
+    void this.securityLogService.logEvent({
+      eventType:
+        recentCancelCount >= 3
+          ? SecurityEventType.SUSPICIOUS_CANCEL_SPIKE
+          : SecurityEventType.ORDER_CANCELLED,
+      severity:
+        recentCancelCount >= 3
+          ? SecurityLogSeverity.CRITICAL
+          : SecurityLogSeverity.INFO,
+      userId,
+      targetCode: cancelled.orderCode,
+      detail:
+        recentCancelCount >= 3
+          ? `Phát hiện hủy đơn bất thường: User #${userId} đã hủy ${recentCancelCount} đơn trong 24h (đơn mới nhất: ${cancelled.orderCode})`
+          : `Người dùng #${userId} hủy đơn hàng chờ thanh toán ${cancelled.orderCode}`,
+    });
 
     return {
       message: 'Đã hủy đơn hàng',
