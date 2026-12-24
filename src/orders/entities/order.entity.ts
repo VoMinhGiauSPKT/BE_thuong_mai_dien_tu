@@ -19,6 +19,7 @@ import type { OrderItem } from './order-item.entity.js';
 
 @Index(['userId', 'status', 'createdAt'])
 @Index(['eventId', 'status'])
+@Index(['status', 'expiresAt'])
 @Entity('orders')
 export class Order {
   @PrimaryGeneratedColumn()
@@ -96,6 +97,9 @@ export class Order {
 
   @Column({ name: 'paid_at', type: 'datetime', nullable: true })
   paidAt: Date | null;
+
+  @Column({ name: 'expires_at', type: 'datetime', nullable: true })
+  expiresAt: Date | null;
 
   @OneToMany('OrderItem', 'order')
   items: Relation<OrderItem[]>;

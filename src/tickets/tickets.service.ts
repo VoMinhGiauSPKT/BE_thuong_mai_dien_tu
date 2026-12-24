@@ -11,6 +11,7 @@ import { isDuplicateEntryError } from '../common/utils/db-error.util.js';
 import { toLikePattern } from '../common/utils/query.util.js';
 import { Event } from '../events/entities/event.entity.js';
 import { EventStatus } from '../events/enums/event-status.enum.js';
+import { OrderHoldService } from '../redis/order-hold.service.js';
 import { CreateTicketTierDto } from './dto/create-ticket-tier.dto.js';
 import { GetMyTicketEventsQueryDto } from './dto/get-my-ticket-events-query.dto.js';
 import { UpdateSeatMapDto } from './dto/update-seat-map.dto.js';
@@ -33,6 +34,7 @@ export class TicketsService {
     private readonly ticketRepo: Repository<Ticket>,
     @InjectRepository(Event)
     private readonly eventRepo: Repository<Event>,
+    private readonly orderHoldService: OrderHoldService,
   ) {}
 
   private async getOwnedEventForUpdate(
@@ -105,12 +107,20 @@ export class TicketsService {
     }
   }
 
-  private async findTiersForEvent(eventId: number) {
+  private async findTiersForEvent(eventId: number, includeHeld = false) {
     const tiers = await this.ticketTierRepo.find({
       where: { eventId },
       order: { id: 'ASC' },
     });
-    return tiers.map(serializeTicketTier);
+    if (!includeHeld || tiers.length === 0) {
+      return tiers.map((tier) => serializeTicketTier(tier));
+    }
+    const heldMap = await this.orderHoldService.getHeldQuantities(
+      tiers.map((tier) => tier.id),
+    );
+    return tiers.map((tier) =>
+      serializeTicketTier(tier, heldMap.get(tier.id) ?? 0),
+    );
   }
 
   // API 1: Organizer cập nhật hoặc xóa ảnh sơ đồ vùng
@@ -407,7 +417,7 @@ export class TicketsService {
       throw new NotFoundException('Không tìm thấy sự kiện');
     }
 
-    const ticketTiers = await this.findTiersForEvent(event.id);
+    const ticketTiers = await this.findTiersForEvent(event.id, true);
 
     return {
       seatMapUrl: event.seatMapUrl,

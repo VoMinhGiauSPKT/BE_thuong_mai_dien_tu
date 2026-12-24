@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { ScheduleModule } from '@nestjs/schedule';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { createObserveModule } from '@nestjs/observe';
 import { AppController } from './app.controller.js';
@@ -15,6 +16,7 @@ import { UploadsModule } from './uploads/uploads.module.js';
 import { OrdersModule } from './orders/orders.module.js';
 import { CheckInModule } from './check-in/check-in.module.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
+import { RedisModule } from './redis/redis.module.js';
 import { MetricsInterceptor } from './dashboard/metrics.interceptor.js';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
 import { RolesGuard } from './common/guards/roles.guard.js';
@@ -27,6 +29,9 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     ConfigModule.forRoot({
       isGlobal: true,
     }),
+
+    ScheduleModule.forRoot(),
+    RedisModule,
 
     // 2. Kết nối MySQL bất đồng bộ sau khi ConfigService đã sẵn sàng
     TypeOrmModule.forRootAsync({

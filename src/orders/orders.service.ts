@@ -4,10 +4,12 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   In,
@@ -20,6 +22,10 @@ import { isDuplicateEntryError } from '../common/utils/db-error.util.js';
 import { paginateQuery, toLikePattern } from '../common/utils/query.util.js';
 import { Event } from '../events/entities/event.entity.js';
 import { EventStatus } from '../events/enums/event-status.enum.js';
+import {
+  OrderHoldService,
+  type HoldReservationItem,
+} from '../redis/order-hold.service.js';
 import { TicketTier } from '../tickets/entities/ticket-tier.entity.js';
 import { Ticket } from '../tickets/entities/ticket.entity.js';
 import { TicketStatus } from '../tickets/enums/ticket-status.enum.js';
@@ -31,6 +37,7 @@ import { OrderItem } from './entities/order-item.entity.js';
 import { Order } from './entities/order.entity.js';
 import { OrderStatus } from './enums/order-status.enum.js';
 import {
+  DEFAULT_ORDER_HOLD_MINUTES,
   DEFAULT_PAYMENT_METHOD,
   ORDER_SORT_COLUMNS,
   PLATFORM_FEE_RATE,
@@ -39,13 +46,28 @@ import {
 
 @Injectable()
 export class OrdersService {
+  private readonly logger = new Logger(OrdersService.name);
+
   constructor(
     @InjectRepository(Order)
     private readonly orderRepo: Repository<Order>,
     @InjectRepository(Event)
     private readonly eventRepo: Repository<Event>,
     private readonly configService: ConfigService,
+    private readonly orderHoldService: OrderHoldService,
   ) {}
+
+  private getHoldDurationMs(): number {
+    const raw = Number(
+      this.configService.get<string>(
+        'ORDER_HOLD_MINUTES',
+        String(DEFAULT_ORDER_HOLD_MINUTES),
+      ),
+    );
+    const minutes =
+      Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_ORDER_HOLD_MINUTES;
+    return Math.round(minutes * 60 * 1000);
+  }
 
   private calculateFeeBreakdown(totalAmount: number) {
     const platformFee = Number((totalAmount * PLATFORM_FEE_RATE).toFixed(2));
@@ -58,7 +80,7 @@ export class OrdersService {
     order: Order,
     paymentMethod: string,
     paymentRef: string,
-  ): Promise<Order> {
+  ): Promise<{ order: Order; tierIds: number[] }> {
     const items = await manager.find(OrderItem, {
       where: { orderId: order.id },
       order: { ticketTierId: 'ASC' },
@@ -138,7 +160,7 @@ export class OrdersService {
       throw error;
     }
 
-    return order;
+    return { order, tierIds };
   }
 
   private generateOrderCode(): string {
@@ -200,63 +222,106 @@ export class OrdersService {
       (a, b) => a.ticketTierId - b.ticketTierId,
     );
 
-    const savedOrder = await this.orderRepo.manager.transaction(
-      async (manager) => {
-        const event = await manager.findOne(Event, {
+    const event = await this.eventRepo.findOne({
+      where: { id: dto.eventId },
+      select: { id: true, status: true, title: true },
+    });
+    if (!event) {
+      throw new NotFoundException('Không tìm thấy sự kiện');
+    }
+    if (event.status !== EventStatus.PUBLISHED) {
+      throw new BadRequestException(
+        'Sự kiện hiện không mở bán vé, không thể tạo đơn hàng',
+      );
+    }
+
+    const tierIds = sortedItems.map((item) => item.ticketTierId);
+    const tiers = await this.orderRepo.manager.find(TicketTier, {
+      where: { id: In(tierIds) },
+    });
+    const tierMap = new Map(tiers.map((tier) => [tier.id, tier]));
+
+    let totalAmount = 0;
+    const holdItems: HoldReservationItem[] = [];
+    const orderItemsToCreate: Array<{
+      ticketTierId: number;
+      tierName: string;
+      unitPrice: number;
+      quantity: number;
+      subtotal: number;
+    }> = [];
+
+    for (const item of sortedItems) {
+      const tier = tierMap.get(item.ticketTierId);
+      if (!tier || tier.eventId !== event.id) {
+        throw new BadRequestException(
+          `Vùng vé #${item.ticketTierId} không thuộc sự kiện này`,
+        );
+      }
+
+      const dbAvailable = Math.max(0, tier.totalQuantity - tier.soldQuantity);
+      if (dbAvailable < item.quantity) {
+        throw new BadRequestException(
+          `Vùng vé "${tier.name}" chỉ còn ${dbAvailable} vé, không đủ số lượng yêu cầu`,
+        );
+      }
+
+      holdItems.push({
+        ticketTierId: tier.id,
+        tierName: tier.name,
+        dbAvailable,
+        quantity: item.quantity,
+      });
+
+      const unitPrice = Number(tier.price);
+      const subtotal = Number((unitPrice * item.quantity).toFixed(2));
+      totalAmount = Number((totalAmount + subtotal).toFixed(2));
+
+      orderItemsToCreate.push({
+        ticketTierId: tier.id,
+        tierName: tier.name,
+        unitPrice,
+        quantity: item.quantity,
+        subtotal,
+      });
+    }
+
+    const orderCode = this.generateOrderCode();
+    const expiresAt = new Date(Date.now() + this.getHoldDurationMs());
+
+    await this.orderHoldService.reserveHolds(
+      orderCode,
+      holdItems,
+      expiresAt.getTime(),
+    );
+
+    let savedOrder: Order;
+    try {
+      savedOrder = await this.orderRepo.manager.transaction(async (manager) => {
+        const freshEvent = await manager.findOne(Event, {
           where: { id: dto.eventId },
-          select: { id: true, status: true, title: true },
+          select: { id: true, status: true },
         });
-        if (!event) {
-          throw new NotFoundException('Không tìm thấy sự kiện');
-        }
-        if (event.status !== EventStatus.PUBLISHED) {
+        if (!freshEvent || freshEvent.status !== EventStatus.PUBLISHED) {
           throw new BadRequestException(
             'Sự kiện hiện không mở bán vé, không thể tạo đơn hàng',
           );
         }
 
-        const tierIds = sortedItems.map((item) => item.ticketTierId);
-        const tiers = await manager.find(TicketTier, {
+        const freshTiers = await manager.find(TicketTier, {
           where: { id: In(tierIds) },
         });
-
-        const tierMap = new Map(tiers.map((tier) => [tier.id, tier]));
-        let totalAmount = 0;
-
-        const orderItemsToCreate: Array<{
-          ticketTierId: number;
-          tierName: string;
-          unitPrice: number;
-          quantity: number;
-          subtotal: number;
-        }> = [];
-
+        const freshTierMap = new Map(freshTiers.map((t) => [t.id, t]));
         for (const item of sortedItems) {
-          const tier = tierMap.get(item.ticketTierId);
-          if (!tier || tier.eventId !== event.id) {
+          const tier = freshTierMap.get(item.ticketTierId);
+          const dbAvailable = tier
+            ? Math.max(0, tier.totalQuantity - tier.soldQuantity)
+            : 0;
+          if (!tier || dbAvailable < item.quantity) {
             throw new BadRequestException(
-              `Vùng vé #${item.ticketTierId} không thuộc sự kiện này`,
+              `Vùng vé "${tier?.name ?? `#${item.ticketTierId}`}" chỉ còn ${dbAvailable} vé, không đủ số lượng yêu cầu`,
             );
           }
-
-          const available = tier.totalQuantity - tier.soldQuantity;
-          if (available < item.quantity) {
-            throw new BadRequestException(
-              `Vùng vé "${tier.name}" chỉ còn ${available} vé, không đủ số lượng yêu cầu`,
-            );
-          }
-
-          const unitPrice = Number(tier.price);
-          const subtotal = Number((unitPrice * item.quantity).toFixed(2));
-          totalAmount = Number((totalAmount + subtotal).toFixed(2));
-
-          orderItemsToCreate.push({
-            ticketTierId: tier.id,
-            tierName: tier.name,
-            unitPrice,
-            quantity: item.quantity,
-            subtotal,
-          });
         }
 
         let createdOrder: Order;
@@ -264,7 +329,7 @@ export class OrdersService {
           this.calculateFeeBreakdown(totalAmount);
         try {
           const orderEntity = manager.create(Order, {
-            orderCode: this.generateOrderCode(),
+            orderCode,
             userId,
             eventId: event.id,
             totalAmount,
@@ -274,6 +339,7 @@ export class OrdersService {
             paymentMethod: DEFAULT_PAYMENT_METHOD,
             paymentRef: null,
             paidAt: null,
+            expiresAt,
           });
           createdOrder = await manager.save(Order, orderEntity);
         } catch (error) {
@@ -294,8 +360,11 @@ export class OrdersService {
         await manager.save(OrderItem, itemEntities);
 
         return createdOrder;
-      },
-    );
+      });
+    } catch (error) {
+      await this.orderHoldService.releaseHolds(orderCode, tierIds);
+      throw error;
+    }
 
     const detail = await this.createOrderQuery()
       .where('order.id = :id', { id: savedOrder.id })
@@ -311,7 +380,7 @@ export class OrdersService {
   async payMockOrder(orderCode: string, userId: number) {
     const normalizedCode = orderCode.trim();
 
-    const paidOrder = await this.orderRepo.manager.transaction(
+    const txResult = await this.orderRepo.manager.transaction(
       async (manager) => {
         const order = await manager.findOne(Order, {
           where: { orderCode: normalizedCode },
@@ -329,23 +398,54 @@ export class OrdersService {
           );
         }
 
-        return this.fulfillOrderPayment(
+        if (order.expiresAt && order.expiresAt.getTime() < Date.now()) {
+          order.status = OrderStatus.EXPIRED;
+          await manager.save(Order, order);
+          const items = await manager.find(OrderItem, {
+            where: { orderId: order.id },
+            select: { ticketTierId: true },
+          });
+          return {
+            expired: true as const,
+            order,
+            tierIds: items.map((item) => item.ticketTierId),
+          };
+        }
+
+        const fulfilled = await this.fulfillOrderPayment(
           manager,
           order,
           DEFAULT_PAYMENT_METHOD,
           `MOCK-${randomBytes(4).toString('hex').toUpperCase()}`,
         );
+
+        return {
+          expired: false as const,
+          order: fulfilled.order,
+          tierIds: fulfilled.tierIds,
+        };
       },
     );
 
+    await this.orderHoldService.releaseHolds(
+      txResult.order.orderCode,
+      txResult.tierIds,
+    );
+
+    if (txResult.expired) {
+      throw new BadRequestException(
+        'Đơn hàng đã hết hạn thanh toán, vui lòng đặt lại',
+      );
+    }
+
     const detail = await this.createOrderQuery()
       .leftJoinAndSelect('order.tickets', 'tickets')
-      .where('order.id = :id', { id: paidOrder.id })
+      .where('order.id = :id', { id: txResult.order.id })
       .getOne();
 
     return {
       message: 'Thanh toán thành công và đã xuất vé QR',
-      order: detail ?? paidOrder,
+      order: detail ?? txResult.order,
     };
   }
 
@@ -359,6 +459,7 @@ export class OrdersService {
         userId: true,
         status: true,
         totalAmount: true,
+        expiresAt: true,
       },
     });
 
@@ -388,6 +489,7 @@ export class OrdersService {
       orderCode: order.orderCode,
       status: order.status,
       totalAmount: Number(order.totalAmount),
+      expiresAt: order.expiresAt,
       bankId,
       accountNo,
       accountName,
@@ -421,48 +523,77 @@ export class OrdersService {
 
     const matchedCode = match[0];
 
-    return this.orderRepo.manager.transaction(async (manager) => {
-      const order = await manager
-        .createQueryBuilder(Order, 'order')
-        .setLock('pessimistic_write')
-        .where("REPLACE(UPPER(order.orderCode), '-', '') = :code", {
-          code: matchedCode,
-        })
-        .getOne();
+    const result = await this.orderRepo.manager.transaction(
+      async (manager) => {
+        const order = await manager
+          .createQueryBuilder(Order, 'order')
+          .setLock('pessimistic_write')
+          .where("REPLACE(UPPER(order.orderCode), '-', '') = :code", {
+            code: matchedCode,
+          })
+          .getOne();
 
-      if (!order) {
-        return { success: true, message: 'Order not found' };
-      }
+        if (!order) {
+          return {
+            response: { success: true, message: 'Order not found' },
+          };
+        }
 
-      if (order.status === OrderStatus.PAID) {
-        return { success: true, message: 'Already paid' };
-      }
+        if (order.status === OrderStatus.PAID) {
+          return {
+            response: { success: true, message: 'Already paid' },
+          };
+        }
 
-      if (order.status !== OrderStatus.PENDING) {
-        return { success: true, message: `Order status is ${order.status}` };
-      }
+        if (order.status !== OrderStatus.PENDING) {
+          return {
+            response: {
+              success: true,
+              message: `Order status is ${order.status}`,
+            },
+          };
+        }
 
-      const transferAmount = Number(payload.transferAmount ?? 0);
-      if (transferAmount < Number(order.totalAmount)) {
-        return { success: true, message: 'Transfer amount is insufficient' };
-      }
+        const transferAmount = Number(payload.transferAmount ?? 0);
+        if (transferAmount < Number(order.totalAmount)) {
+          return {
+            response: {
+              success: true,
+              message: 'Transfer amount is insufficient',
+            },
+          };
+        }
 
-      await this.fulfillOrderPayment(
-        manager,
-        order,
-        VIETQR_PAYMENT_METHOD,
-        String(payload.referenceCode || payload.id || ''),
+        const fulfilled = await this.fulfillOrderPayment(
+          manager,
+          order,
+          VIETQR_PAYMENT_METHOD,
+          String(payload.referenceCode || payload.id || ''),
+        );
+
+        return {
+          response: { success: true },
+          orderCode: fulfilled.order.orderCode,
+          tierIds: fulfilled.tierIds,
+        };
+      },
+    );
+
+    if (result.orderCode && result.tierIds) {
+      await this.orderHoldService.releaseHolds(
+        result.orderCode,
+        result.tierIds,
       );
+    }
 
-      return { success: true };
-    });
+    return result.response;
   }
 
   // API 3: Hủy đơn hàng PENDING của chính mình
   async cancelOrder(orderCode: string, userId: number) {
     const normalizedCode = orderCode.trim();
 
-    const cancelled = await this.orderRepo.manager.transaction(
+    const { cancelled, tierIds } = await this.orderRepo.manager.transaction(
       async (manager) => {
         const order = await manager.findOne(Order, {
           where: { orderCode: normalizedCode },
@@ -481,9 +612,20 @@ export class OrdersService {
         }
 
         order.status = OrderStatus.CANCELLED;
-        return manager.save(Order, order);
+        const saved = await manager.save(Order, order);
+        const items = await manager.find(OrderItem, {
+          where: { orderId: saved.id },
+          select: { ticketTierId: true },
+        });
+
+        return {
+          cancelled: saved,
+          tierIds: items.map((item) => item.ticketTierId),
+        };
       },
     );
+
+    await this.orderHoldService.releaseHolds(cancelled.orderCode, tierIds);
 
     return {
       message: 'Đã hủy đơn hàng',
@@ -632,5 +774,21 @@ export class OrdersService {
       'order.createdAt',
       'DESC',
     );
+  }
+
+  @Cron(CronExpression.EVERY_MINUTE)
+  async expirePendingOrders(): Promise<void> {
+    const result = await this.orderRepo
+      .createQueryBuilder()
+      .update(Order)
+      .set({ status: OrderStatus.EXPIRED })
+      .where('status = :pending', { pending: OrderStatus.PENDING })
+      .andWhere('expiresAt IS NOT NULL')
+      .andWhere('expiresAt < :now', { now: new Date() })
+      .execute();
+
+    if (result.affected && result.affected > 0) {
+      this.logger.log(`Expired ${result.affected} pending order(s)`);
+    }
   }
 }
