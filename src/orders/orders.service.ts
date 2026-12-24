@@ -55,7 +55,7 @@ export class OrdersService {
     private readonly eventRepo: Repository<Event>,
     private readonly configService: ConfigService,
     private readonly orderHoldService: OrderHoldService,
-  ) {}
+  ) { }
 
   private getHoldDurationMs(): number {
     const raw = Number(
@@ -67,6 +67,24 @@ export class OrdersService {
     const minutes =
       Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_ORDER_HOLD_MINUTES;
     return Math.round(minutes * 60 * 1000);
+  }
+
+  private computeRemainingSeconds(
+    status: OrderStatus,
+    expiresAt: Date | null,
+  ): number | null {
+    if (status !== OrderStatus.PENDING) return 0;
+    if (!expiresAt) return null;
+    return Math.max(0, Math.ceil((expiresAt.getTime() - Date.now()) / 1000));
+  }
+
+  private withRemainingSeconds(order: Order) {
+    return Object.assign(order, {
+      remainingSeconds: this.computeRemainingSeconds(
+        order.status,
+        order.expiresAt,
+      ),
+    });
   }
 
   private calculateFeeBreakdown(totalAmount: number) {
@@ -372,7 +390,7 @@ export class OrdersService {
 
     return {
       message: 'Tạo đơn hàng thành công',
-      order: detail ?? savedOrder,
+      order: this.withRemainingSeconds(detail ?? savedOrder),
     };
   }
 
@@ -399,7 +417,7 @@ export class OrdersService {
         }
 
         if (order.expiresAt && order.expiresAt.getTime() < Date.now()) {
-          order.status = OrderStatus.EXPIRED;
+          order.status = OrderStatus.CANCELLED;
           await manager.save(Order, order);
           const items = await manager.find(OrderItem, {
             where: { orderId: order.id },
@@ -445,7 +463,7 @@ export class OrdersService {
 
     return {
       message: 'Thanh toán thành công và đã xuất vé QR',
-      order: detail ?? txResult.order,
+      order: this.withRemainingSeconds(detail ?? txResult.order),
     };
   }
 
@@ -490,6 +508,10 @@ export class OrdersService {
       status: order.status,
       totalAmount: Number(order.totalAmount),
       expiresAt: order.expiresAt,
+      remainingSeconds: this.computeRemainingSeconds(
+        order.status,
+        order.expiresAt,
+      ),
       bankId,
       accountNo,
       accountName,
@@ -629,12 +651,12 @@ export class OrdersService {
 
     return {
       message: 'Đã hủy đơn hàng',
-      order: cancelled,
+      order: this.withRemainingSeconds(cancelled),
     };
   }
 
   // API 4: Lịch sử đơn hàng của user hiện tại
-  getMyOrders(userId: number, query: GetOrdersQueryDto) {
+  async getMyOrders(userId: number, query: GetOrdersQueryDto) {
     const qb = this.createOrderQuery().where('order.userId = :userId', {
       userId,
     });
@@ -652,13 +674,18 @@ export class OrdersService {
       });
     }
 
-    return paginateQuery(
+    const result = await paginateQuery(
       qb,
       query,
       ORDER_SORT_COLUMNS,
       'order.createdAt',
       'DESC',
     );
+
+    return {
+      data: result.data.map((order) => this.withRemainingSeconds(order)),
+      meta: result.meta,
+    };
   }
 
   // API 5: Chi tiết 1 đơn hàng (kèm items và tickets nếu đã PAID)
@@ -678,7 +705,7 @@ export class OrdersService {
       throw new ForbiddenException('Bạn không có quyền xem đơn hàng này');
     }
 
-    return order;
+    return this.withRemainingSeconds(order);
   }
 
   // API 7: Organizer xem danh sách đơn hàng & doanh thu của sự kiện thuộc mình
@@ -781,14 +808,16 @@ export class OrdersService {
     const result = await this.orderRepo
       .createQueryBuilder()
       .update(Order)
-      .set({ status: OrderStatus.EXPIRED })
+      .set({ status: OrderStatus.CANCELLED })
       .where('status = :pending', { pending: OrderStatus.PENDING })
       .andWhere('expiresAt IS NOT NULL')
       .andWhere('expiresAt < :now', { now: new Date() })
       .execute();
 
     if (result.affected && result.affected > 0) {
-      this.logger.log(`Expired ${result.affected} pending order(s)`);
+      this.logger.log(
+        `Cancelled ${result.affected} expired pending order(s)`,
+      );
     }
   }
 }
