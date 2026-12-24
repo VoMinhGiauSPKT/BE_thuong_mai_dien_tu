@@ -10,6 +10,11 @@ import { In, Repository } from 'typeorm';
 import { UserRole } from '../common/enums/user-role.enum.js';
 import type { JwtPayload } from '../common/interfaces/jwt-payload.interface.js';
 import { toLikePattern } from '../common/utils/query.util.js';
+import {
+  SecurityEventType,
+  SecurityLogSeverity,
+} from '../dashboard/enums/security-event-type.enum.js';
+import { SecurityLogService } from '../dashboard/security-log.service.js';
 import { Event } from '../events/entities/event.entity.js';
 import { EventStatus } from '../events/enums/event-status.enum.js';
 import { TicketTier } from '../tickets/entities/ticket-tier.entity.js';
@@ -34,6 +39,7 @@ export class CheckInService {
     private readonly ticketTierRepo: Repository<TicketTier>,
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
+    private readonly securityLogService: SecurityLogService,
   ) {}
 
   private async resolveAllowedOrganizerId(
@@ -331,6 +337,14 @@ export class CheckInService {
       });
 
       if (!ticket) {
+        void this.securityLogService.logEvent({
+          eventType: SecurityEventType.CHECKIN_INVALID,
+          severity: SecurityLogSeverity.WARNING,
+          userId: currentUser.sub,
+          actorEmail: currentUser.email,
+          targetCode: normalizedCode,
+          detail: `Quét mã vé không tồn tại "${normalizedCode}" tại sự kiện #${dto.eventId}`,
+        });
         throw new NotFoundException({
           code: 'TICKET_NOT_FOUND',
           message: 'Mã vé không tồn tại',
@@ -338,6 +352,14 @@ export class CheckInService {
       }
 
       if (ticket.eventId !== dto.eventId) {
+        void this.securityLogService.logEvent({
+          eventType: SecurityEventType.CHECKIN_INVALID,
+          severity: SecurityLogSeverity.WARNING,
+          userId: currentUser.sub,
+          actorEmail: currentUser.email,
+          targetCode: normalizedCode,
+          detail: `Quét vé sai sự kiện: vé "${normalizedCode}" thuộc sự kiện #${ticket.eventId} nhưng quét tại #${dto.eventId}`,
+        });
         throw new BadRequestException({
           code: 'WRONG_EVENT',
           message: 'Vé này thuộc sự kiện khác',
@@ -345,6 +367,14 @@ export class CheckInService {
       }
 
       if (ticket.status === TicketStatus.CANCELLED) {
+        void this.securityLogService.logEvent({
+          eventType: SecurityEventType.CHECKIN_INVALID,
+          severity: SecurityLogSeverity.WARNING,
+          userId: currentUser.sub,
+          actorEmail: currentUser.email,
+          targetCode: normalizedCode,
+          detail: `Quét vé đã bị hủy "${normalizedCode}" tại sự kiện #${dto.eventId}`,
+        });
         throw new BadRequestException({
           code: 'TICKET_CANCELLED',
           message: 'Vé đã bị hủy',
@@ -352,6 +382,14 @@ export class CheckInService {
       }
 
       if (ticket.status === TicketStatus.USED) {
+        void this.securityLogService.logEvent({
+          eventType: SecurityEventType.CHECKIN_DUPLICATE,
+          severity: SecurityLogSeverity.CRITICAL,
+          userId: currentUser.sub,
+          actorEmail: currentUser.email,
+          targetCode: normalizedCode,
+          detail: `Cảnh báo quét trùng vé đã sử dụng "${normalizedCode}" tại sự kiện #${dto.eventId}`,
+        });
         const timeText = ticket.checkedInAt
           ? this.formatShortDateTime(ticket.checkedInAt)
           : '';

@@ -4,7 +4,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, type ObjectLiteral, type SelectQueryBuilder } from 'typeorm';
+import { Category } from '../categories/entities/category.entity.js';
 import { Event } from '../events/entities/event.entity.js';
 import { EventStatus } from '../events/enums/event-status.enum.js';
 import { Order } from '../orders/entities/order.entity.js';
@@ -20,7 +21,20 @@ import {
   GetAdminDashboardQueryDto,
   GetOrganizerDashboardQueryDto,
 } from './dto/get-dashboard-query.dto.js';
+import { SecurityLog } from './entities/security-log.entity.js';
+import { SecurityEventType } from './enums/security-event-type.enum.js';
 import { SystemMetricsService } from './system-metrics.service.js';
+
+const FALLBACK_CITY_COORDS: Record<string, [number, number]> = {
+  'TP. Hồ Chí Minh': [10.7769, 106.7009],
+  'Hồ Chí Minh': [10.7769, 106.7009],
+  'Hà Nội': [21.0285, 105.8542],
+  'Đà Nẵng': [16.0544, 108.2022],
+  'Đà Lạt': [11.9404, 108.4583],
+  'Cần Thơ': [10.0452, 105.7469],
+  'Hải Phòng': [20.8449, 106.6881],
+  Huế: [16.4637, 107.5909],
+};
 
 @Injectable()
 export class DashboardService {
@@ -33,6 +47,10 @@ export class DashboardService {
     private readonly ticketRepo: Repository<Ticket>,
     @InjectRepository(TicketTier)
     private readonly ticketTierRepo: Repository<TicketTier>,
+    @InjectRepository(Category)
+    private readonly categoryRepo: Repository<Category>,
+    @InjectRepository(SecurityLog)
+    private readonly securityLogRepo: Repository<SecurityLog>,
     private readonly metricsService: SystemMetricsService,
   ) {}
 
@@ -59,14 +77,96 @@ export class DashboardService {
     return Number(((numerator / denominator) * 100).toFixed(2));
   }
 
+  private applyEventFilters<T extends ObjectLiteral>(
+    qb: SelectQueryBuilder<T>,
+    alias: string,
+    categoryId?: number,
+    city?: string,
+  ) {
+    if (categoryId !== undefined) {
+      qb.andWhere(`${alias}.categoryId = :filterCategoryId`, {
+        filterCategoryId: categoryId,
+      });
+    }
+    if (city) {
+      qb.andWhere(`${alias}.city = :filterCity`, { filterCity: city });
+    }
+    return qb;
+  }
+
   getSystemHealth() {
     return this.metricsService.getHealthSummary();
   }
 
-  // API 1: Admin — Tổng quan Kinh doanh & Giao dịch
+  // API 1: Admin — Tổng quan Kinh doanh, Cross-filtering, Geo-map & An toàn Vận hành
   async getAdminOverview(query: GetAdminDashboardQueryDto) {
     const days = query.days ?? DEFAULT_DASHBOARD_DAYS;
+    const { categoryId, city } = query;
     const { startDate, labels } = this.buildDateRange(days);
+
+    const baseOrderQb = this.applyEventFilters(
+      this.orderRepo
+        .createQueryBuilder('order')
+        .innerJoin('order.event', 'event')
+        .where('order.createdAt >= :startDate', { startDate }),
+      'event',
+      categoryId,
+      city,
+    );
+
+    const baseEventQb = this.applyEventFilters(
+      this.eventRepo.createQueryBuilder('event'),
+      'event',
+      categoryId,
+      city,
+    );
+
+    const baseTicketQb = this.applyEventFilters(
+      this.ticketRepo
+        .createQueryBuilder('ticket')
+        .innerJoin('ticket.event', 'event')
+        .where('ticket.createdAt >= :startDate', { startDate }),
+      'event',
+      categoryId,
+      city,
+    );
+
+    // Category breakdown keeps all categories visible while respecting days + city
+    const categoryQb = this.applyEventFilters(
+      this.orderRepo
+        .createQueryBuilder('order')
+        .innerJoin('order.event', 'event')
+        .innerJoin('event.category', 'category')
+        .leftJoin('order.items', 'item')
+        .where('order.status = :paid', { paid: OrderStatus.PAID })
+        .andWhere('order.createdAt >= :startDate', { startDate }),
+      'event',
+      undefined,
+      city,
+    );
+
+    // Geo breakdown keeps all cities visible while respecting days + categoryId
+    const geoOrdersQb = this.applyEventFilters(
+      this.orderRepo
+        .createQueryBuilder('order')
+        .innerJoin('order.event', 'event')
+        .where('order.createdAt >= :startDate', { startDate }),
+      'event',
+      categoryId,
+      undefined,
+    );
+
+    const geoTicketsQb = this.applyEventFilters(
+      this.orderRepo
+        .createQueryBuilder('order')
+        .innerJoin('order.event', 'event')
+        .leftJoin('order.items', 'item')
+        .where('order.status = :paid', { paid: OrderStatus.PAID })
+        .andWhere('order.createdAt >= :startDate', { startDate }),
+      'event',
+      categoryId,
+      undefined,
+    );
 
     const [
       ordersAggRaw,
@@ -78,109 +178,126 @@ export class DashboardService {
       categoryRows,
       topEventsRows,
       settlementRows,
+      geoOrdersRows,
+      geoTicketsRows,
+      suspiciousUsersRows,
+      securityByTypeRows,
+      recentAlerts,
+      categoriesList,
+      citiesRows,
     ] = await Promise.all([
-      this.orderRepo
-        .createQueryBuilder('order')
+      baseOrderQb
+        .clone()
         .select([
           'COUNT(order.id) AS totalOrdersCreated',
           'COALESCE(SUM(order.totalAmount), 0) AS grossRevenue',
           `SUM(CASE WHEN order.status = :paid THEN 1 ELSE 0 END) AS paidOrdersCount`,
+          `SUM(CASE WHEN order.status = :cancelled THEN 1 ELSE 0 END) AS cancelledOrdersCount`,
           `COALESCE(SUM(CASE WHEN order.status = :paid THEN order.totalAmount ELSE 0 END), 0) AS netRevenue`,
           `COALESCE(SUM(CASE WHEN order.status = :paid THEN order.platformFee ELSE 0 END), 0) AS platformFee`,
           `COALESCE(SUM(CASE WHEN order.status = :paid THEN order.organizerNetAmount ELSE 0 END), 0) AS organizerNetTotal`,
           `COALESCE(AVG(CASE WHEN order.status = :paid AND order.paidAt IS NOT NULL THEN TIMESTAMPDIFF(SECOND, order.createdAt, order.paidAt) END), 0) AS avgOrderCycleSeconds`,
         ])
-        .where('order.createdAt >= :startDate', { startDate })
-        .setParameter('paid', OrderStatus.PAID)
+        .setParameters({
+          paid: OrderStatus.PAID,
+          cancelled: OrderStatus.CANCELLED,
+        })
         .getRawOne<Record<string, string>>(),
 
       this.eventRepo.countBy({ status: EventStatus.PENDING_APPROVAL }),
 
-      this.eventRepo
-        .createQueryBuilder('event')
+      baseEventQb
+        .clone()
         .select('COALESCE(SUM(event.viewCount), 0)', 'totalViews')
         .getRawOne<{ totalViews: string }>(),
 
-      this.ticketRepo
-        .createQueryBuilder('ticket')
+      baseTicketQb
+        .clone()
         .select([
           'COUNT(ticket.id) AS totalTicketsSold',
           `SUM(CASE WHEN ticket.status = :used THEN 1 ELSE 0 END) AS totalCheckedIn`,
         ])
-        .where('ticket.status IN (:...sold)', {
+        .andWhere('ticket.status IN (:...sold)', {
           sold: [TicketStatus.VALID, TicketStatus.USED],
         })
         .setParameter('used', TicketStatus.USED)
         .getRawOne<{ totalTicketsSold: string; totalCheckedIn: string }>(),
 
-      this.orderRepo
-        .createQueryBuilder('order')
+      baseOrderQb
+        .clone()
+        .andWhere('order.status = :paid', { paid: OrderStatus.PAID })
         .select('order.userId', 'userId')
         .addSelect('COUNT(order.id)', 'cnt')
-        .where('order.status = :paid', { paid: OrderStatus.PAID })
         .groupBy('order.userId')
         .getRawMany<{ userId: string; cnt: string }>(),
 
-      this.orderRepo
-        .createQueryBuilder('order')
+      baseOrderQb
+        .clone()
         .select([
           `DATE_FORMAT(order.createdAt, '%Y-%m-%d') AS date`,
           'COALESCE(SUM(order.totalAmount), 0) AS grossRevenue',
           `COALESCE(SUM(CASE WHEN order.status = :paid THEN order.totalAmount ELSE 0 END), 0) AS netRevenue`,
           `COALESCE(SUM(CASE WHEN order.status = :paid THEN order.platformFee ELSE 0 END), 0) AS platformFee`,
           'COUNT(order.id) AS ordersCount',
+          `SUM(CASE WHEN order.status = :paid THEN 1 ELSE 0 END) AS paidOrders`,
+          `SUM(CASE WHEN order.status = :cancelled THEN 1 ELSE 0 END) AS cancelledOrders`,
         ])
-        .where('order.createdAt >= :startDate', { startDate })
-        .setParameter('paid', OrderStatus.PAID)
+        .setParameters({
+          paid: OrderStatus.PAID,
+          cancelled: OrderStatus.CANCELLED,
+        })
         .groupBy(`DATE_FORMAT(order.createdAt, '%Y-%m-%d')`)
         .getRawMany<Record<string, string>>(),
 
-      this.orderRepo
-        .createQueryBuilder('order')
-        .innerJoin('order.event', 'event')
-        .innerJoin('event.category', 'category')
-        .leftJoin('order.items', 'item')
+      categoryQb
         .select([
+          'category.id AS categoryId',
           'category.name AS categoryName',
           'COALESCE(SUM(item.subtotal), 0) AS revenue',
           'COALESCE(SUM(item.quantity), 0) AS ticketsSold',
         ])
-        .where('order.status = :paid', { paid: OrderStatus.PAID })
         .groupBy('category.id')
         .addGroupBy('category.name')
         .orderBy('revenue', 'DESC')
         .getRawMany<{
+          categoryId: string;
           categoryName: string;
           revenue: string;
           ticketsSold: string;
         }>(),
 
-      this.orderRepo
-        .createQueryBuilder('order')
-        .innerJoin('order.event', 'event')
+      baseOrderQb
+        .clone()
+        .innerJoin('event.category', 'category')
         .leftJoin('order.items', 'item')
+        .andWhere('order.status = :paid', { paid: OrderStatus.PAID })
         .select([
           'event.id AS id',
           'event.title AS title',
+          'event.city AS city',
+          'category.name AS categoryName',
           'COALESCE(SUM(item.subtotal), 0) AS revenue',
           'COALESCE(SUM(item.quantity), 0) AS ticketsSold',
         ])
-        .where('order.status = :paid', { paid: OrderStatus.PAID })
         .groupBy('event.id')
         .addGroupBy('event.title')
+        .addGroupBy('event.city')
+        .addGroupBy('category.name')
         .orderBy('revenue', 'DESC')
         .limit(TOP_EVENTS_LIMIT)
         .getRawMany<{
           id: string;
           title: string;
+          city: string;
+          categoryName: string;
           revenue: string;
           ticketsSold: string;
         }>(),
 
-      this.orderRepo
-        .createQueryBuilder('order')
-        .innerJoin('order.event', 'event')
+      baseOrderQb
+        .clone()
         .innerJoin('event.organizer', 'organizer')
+        .andWhere('order.status = :paid', { paid: OrderStatus.PAID })
         .select([
           'organizer.id AS organizerId',
           `COALESCE(organizer.organizationName, organizer.fullName) AS organizerName`,
@@ -189,12 +306,87 @@ export class DashboardService {
           'COALESCE(SUM(order.platformFee), 0) AS platformFee',
           'COALESCE(SUM(order.organizerNetAmount), 0) AS netPayout',
         ])
-        .where('order.status = :paid', { paid: OrderStatus.PAID })
         .groupBy('organizer.id')
         .addGroupBy('organizer.organizationName')
         .addGroupBy('organizer.fullName')
         .orderBy('grossSales', 'DESC')
         .getRawMany<Record<string, string>>(),
+
+      geoOrdersQb
+        .select([
+          'event.city AS city',
+          'AVG(event.latitude) AS latitude',
+          'AVG(event.longitude) AS longitude',
+          'COUNT(order.id) AS ordersCount',
+          `SUM(CASE WHEN order.status = :paid THEN 1 ELSE 0 END) AS paidOrdersCount`,
+          `SUM(CASE WHEN order.status = :cancelled THEN 1 ELSE 0 END) AS cancelledOrdersCount`,
+          `COALESCE(SUM(CASE WHEN order.status = :paid THEN order.totalAmount ELSE 0 END), 0) AS revenue`,
+        ])
+        .setParameters({
+          paid: OrderStatus.PAID,
+          cancelled: OrderStatus.CANCELLED,
+        })
+        .groupBy('event.city')
+        .orderBy('revenue', 'DESC')
+        .getRawMany<Record<string, string>>(),
+
+      geoTicketsQb
+        .select([
+          'event.city AS city',
+          'COALESCE(SUM(item.quantity), 0) AS ticketsSold',
+        ])
+        .groupBy('event.city')
+        .getRawMany<{ city: string; ticketsSold: string }>(),
+
+      baseOrderQb
+        .clone()
+        .innerJoin('order.user', 'buyer')
+        .select([
+          'buyer.id AS userId',
+          'buyer.fullName AS fullName',
+          'buyer.email AS email',
+          'COUNT(order.id) AS totalOrders',
+          `SUM(CASE WHEN order.status = :cancelled THEN 1 ELSE 0 END) AS cancelledCount`,
+        ])
+        .setParameter('cancelled', OrderStatus.CANCELLED)
+        .groupBy('buyer.id')
+        .addGroupBy('buyer.fullName')
+        .addGroupBy('buyer.email')
+        .having('cancelledCount >= 2')
+        .orderBy('cancelledCount', 'DESC')
+        .limit(8)
+        .getRawMany<Record<string, string>>(),
+
+      this.securityLogRepo
+        .createQueryBuilder('log')
+        .select([
+          'log.eventType AS eventType',
+          'log.severity AS severity',
+          'COUNT(log.id) AS count',
+        ])
+        .where('log.createdAt >= :startDate', { startDate })
+        .groupBy('log.eventType')
+        .addGroupBy('log.severity')
+        .orderBy('count', 'DESC')
+        .getRawMany<{ eventType: string; severity: string; count: string }>(),
+
+      this.securityLogRepo.find({
+        order: { createdAt: 'DESC' },
+        take: 10,
+      }),
+
+      this.categoryRepo.find({
+        where: { isActive: true },
+        select: { id: true, name: true },
+        order: { name: 'ASC' },
+      }),
+
+      this.eventRepo
+        .createQueryBuilder('event')
+        .select('DISTINCT event.city', 'city')
+        .where("event.city IS NOT NULL AND event.city != ''")
+        .orderBy('event.city', 'ASC')
+        .getRawMany<{ city: string }>(),
     ]);
 
     const grossRevenue = Number(ordersAggRaw?.grossRevenue ?? 0);
@@ -203,6 +395,9 @@ export class DashboardService {
     const organizerNetTotal = Number(ordersAggRaw?.organizerNetTotal ?? 0);
     const totalOrdersCreated = Number(ordersAggRaw?.totalOrdersCreated ?? 0);
     const paidOrdersCount = Number(ordersAggRaw?.paidOrdersCount ?? 0);
+    const cancelledOrdersCount = Number(
+      ordersAggRaw?.cancelledOrdersCount ?? 0,
+    );
     const avgOrderCycleSeconds = Math.round(
       Number(ordersAggRaw?.avgOrderCycleSeconds ?? 0),
     );
@@ -216,6 +411,7 @@ export class DashboardService {
       paidOrdersCount,
       totalOrdersCreated,
     );
+    const cancelRate = this.toPercent(cancelledOrdersCount, totalOrdersCreated);
 
     const revenueMap = new Map(revenueRows.map((row) => [row.date, row]));
     const revenueChart = labels.map((date) => {
@@ -229,8 +425,75 @@ export class DashboardService {
       };
     });
 
+    const orderHealthChart = labels.map((date) => {
+      const row = revenueMap.get(date);
+      const paid = Number(row?.paidOrders ?? 0);
+      const cancelled = Number(row?.cancelledOrders ?? 0);
+      const total = paid + cancelled;
+      return {
+        date,
+        paidOrders: paid,
+        cancelledOrders: cancelled,
+        cancelRate: this.toPercent(cancelled, total),
+      };
+    });
+
+    const geoTicketMap = new Map(
+      geoTicketsRows.map((r) => [r.city, Number(r.ticketsSold ?? 0)]),
+    );
+    const geoBreakdown = geoOrdersRows
+      .filter((row) => Boolean(row.city))
+      .map((row) => {
+        const fallback = FALLBACK_CITY_COORDS[row.city] ?? [16.0471, 108.2068];
+        const lat = Number(row.latitude);
+        const lng = Number(row.longitude);
+        return {
+          city: row.city,
+          latitude: Number.isFinite(lat) && lat !== 0 ? lat : fallback[0],
+          longitude: Number.isFinite(lng) && lng !== 0 ? lng : fallback[1],
+          ordersCount: Number(row.ordersCount ?? 0),
+          paidOrdersCount: Number(row.paidOrdersCount ?? 0),
+          cancelledOrdersCount: Number(row.cancelledOrdersCount ?? 0),
+          ticketsSold: geoTicketMap.get(row.city) ?? 0,
+          revenue: Number(row.revenue ?? 0),
+        };
+      });
+
+    const countSecurity = (type: SecurityEventType) =>
+      securityByTypeRows
+        .filter((row) => row.eventType === type)
+        .reduce((sum, row) => sum + Number(row.count), 0);
+
+    const securityByTypeMap = new Map<
+      string,
+      { eventType: string; count: number; severity: string }
+    >();
+    for (const row of securityByTypeRows) {
+      const existing = securityByTypeMap.get(row.eventType);
+      if (existing) {
+        existing.count += Number(row.count);
+        if (row.severity === 'CRITICAL') {
+          existing.severity = 'CRITICAL';
+        }
+      } else {
+        securityByTypeMap.set(row.eventType, {
+          eventType: row.eventType,
+          count: Number(row.count),
+          severity: row.severity,
+        });
+      }
+    }
+
     return {
       days,
+      appliedFilters: {
+        categoryId: categoryId ?? null,
+        city: city ?? null,
+      },
+      filterOptions: {
+        categories: categoriesList.map((c) => ({ id: c.id, name: c.name })),
+        cities: citiesRows.map((c) => c.city),
+      },
       kpis: {
         grossRevenue,
         netRevenue,
@@ -248,6 +511,7 @@ export class DashboardService {
         totalViews,
         totalOrdersCreated,
         paidOrdersCount,
+        totalCheckedIn,
         conversionRate: this.toPercent(paidOrdersCount, totalViews),
         abandonmentRate:
           totalOrdersCreated > 0
@@ -258,14 +522,19 @@ export class DashboardService {
         avgOrderCycleSeconds,
       },
       revenueChart,
+      orderHealthChart,
       categoryBreakdown: categoryRows.map((row) => ({
+        categoryId: Number(row.categoryId),
         categoryName: row.categoryName,
         revenue: Number(row.revenue),
         ticketsSold: Number(row.ticketsSold),
       })),
+      geoBreakdown,
       topEvents: topEventsRows.map((row) => ({
         id: Number(row.id),
         title: row.title,
+        city: row.city,
+        categoryName: row.categoryName,
         revenue: Number(row.revenue),
         ticketsSold: Number(row.ticketsSold),
       })),
@@ -277,6 +546,38 @@ export class DashboardService {
         platformFee: Number(row.platformFee),
         netPayout: Number(row.netPayout),
       })),
+      safety: {
+        cancelRate,
+        paymentFailureRate:
+          totalOrdersCreated > 0
+            ? Number((100 - paymentSuccessRate).toFixed(2))
+            : 0,
+        failedLoginsCount: countSecurity(SecurityEventType.LOGIN_FAILED),
+        duplicateCheckinsCount: countSecurity(
+          SecurityEventType.CHECKIN_DUPLICATE,
+        ),
+        invalidCheckinsCount: countSecurity(SecurityEventType.CHECKIN_INVALID),
+        paymentFailedCount: countSecurity(SecurityEventType.PAYMENT_FAILED),
+        suspiciousUsers: suspiciousUsersRows.map((row) => ({
+          userId: Number(row.userId),
+          fullName: row.fullName,
+          email: row.email,
+          totalOrders: Number(row.totalOrders),
+          cancelledCount: Number(row.cancelledCount),
+        })),
+        securityByType: Array.from(securityByTypeMap.values()).sort(
+          (a, b) => b.count - a.count,
+        ),
+        recentAlerts: recentAlerts.map((item) => ({
+          id: item.id,
+          eventType: item.eventType,
+          severity: item.severity,
+          actorEmail: item.actorEmail,
+          targetCode: item.targetCode,
+          detail: item.detail,
+          createdAt: item.createdAt,
+        })),
+      },
     };
   }
 
@@ -326,6 +627,7 @@ export class DashboardService {
       ticketsAggRaw,
       revenueRows,
       tierRows,
+      tierRevenueRows,
       organizerEvents,
     ] = await Promise.all([
       orderQb
@@ -389,11 +691,22 @@ export class DashboardService {
           'tier.name AS tierName',
           'COALESCE(SUM(tier.soldQuantity), 0) AS soldQuantity',
           'COALESCE(SUM(tier.totalQuantity), 0) AS totalQuantity',
-          'COALESCE(SUM(tier.soldQuantity * tier.price), 0) AS revenue',
+          'COALESCE(SUM(tier.soldQuantity * tier.price), 0) AS estimatedRevenue',
         ])
         .groupBy('tier.name')
         .orderBy('soldQuantity', 'DESC')
         .getRawMany<Record<string, string>>(),
+
+      orderQb
+        .clone()
+        .innerJoin('order.items', 'item')
+        .andWhere('order.status = :paid', { paid: OrderStatus.PAID })
+        .select([
+          'item.tierName AS tierName',
+          'COALESCE(SUM(item.subtotal), 0) AS actualRevenue',
+        ])
+        .groupBy('item.tierName')
+        .getRawMany<{ tierName: string; actualRevenue: string }>(),
 
       this.eventRepo.find({
         where: { organizerId },
@@ -458,6 +771,9 @@ export class DashboardService {
         Number(r.checkedInCount),
       ]),
     );
+    const actualTierRevMap = new Map(
+      tierRevenueRows.map((r) => [r.tierName, Number(r.actualRevenue ?? 0)]),
+    );
 
     const netRevenue = Number(ordersAggRaw?.netRevenue ?? 0);
     const platformFee = Number(ordersAggRaw?.platformFee ?? 0);
@@ -507,11 +823,22 @@ export class DashboardService {
             : 0,
       },
       revenueChart,
-      tierBreakdown: tierRows.map((row) => ({
-        tierName: row.tierName,
-        soldQuantity: Number(row.soldQuantity),
-        totalQuantity: Number(row.totalQuantity),
-        revenue: Number(row.revenue),
+      tierBreakdown: tierRows.map((row) => {
+        const sold = Number(row.soldQuantity);
+        const total = Number(row.totalQuantity);
+        return {
+          tierName: row.tierName,
+          soldQuantity: sold,
+          totalQuantity: total,
+          occupancyRate: this.toPercent(sold, total),
+          revenue:
+            actualTierRevMap.get(row.tierName) ?? Number(row.estimatedRevenue),
+        };
+      }),
+      eventsList: organizerEvents.map((ev) => ({
+        id: ev.id,
+        title: ev.title,
+        status: ev.status,
       })),
       eventsTable: organizerEvents.map((ev) => ({
         id: ev.id,

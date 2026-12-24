@@ -18,6 +18,11 @@ import {
 import { UserRole } from '../common/enums/user-role.enum.js';
 import { isDuplicateEntryError } from '../common/utils/db-error.util.js';
 import { paginateQuery, toLikePattern } from '../common/utils/query.util.js';
+import {
+  SecurityEventType,
+  SecurityLogSeverity,
+} from '../dashboard/enums/security-event-type.enum.js';
+import { SecurityLogService } from '../dashboard/security-log.service.js';
 import { Event } from '../events/entities/event.entity.js';
 import { EventStatus } from '../events/enums/event-status.enum.js';
 import { TicketTier } from '../tickets/entities/ticket-tier.entity.js';
@@ -45,6 +50,7 @@ export class OrdersService {
     @InjectRepository(Event)
     private readonly eventRepo: Repository<Event>,
     private readonly configService: ConfigService,
+    private readonly securityLogService: SecurityLogService,
   ) {}
 
   private calculateFeeBreakdown(totalAmount: number) {
@@ -404,6 +410,11 @@ export class OrdersService {
   ) {
     const expectedKey = this.configService.get<string>('SEPAY_API_KEY', '');
     if (!expectedKey || authHeader !== `Apikey ${expectedKey}`) {
+      void this.securityLogService.logEvent({
+        eventType: SecurityEventType.PAYMENT_FAILED,
+        severity: SecurityLogSeverity.CRITICAL,
+        detail: 'SePay Webhook bị từ chối do API Key không hợp lệ',
+      });
       throw new UnauthorizedException('API Key không hợp lệ');
     }
 
@@ -444,6 +455,13 @@ export class OrdersService {
 
       const transferAmount = Number(payload.transferAmount ?? 0);
       if (transferAmount < Number(order.totalAmount)) {
+        void this.securityLogService.logEvent({
+          eventType: SecurityEventType.PAYMENT_FAILED,
+          severity: SecurityLogSeverity.WARNING,
+          userId: order.userId,
+          targetCode: order.orderCode,
+          detail: `Chuyển khoản thiếu tiền cho đơn ${order.orderCode}: nhận ${transferAmount} / cần ${Number(order.totalAmount)}`,
+        });
         return { success: true, message: 'Transfer amount is insufficient' };
       }
 
@@ -484,6 +502,31 @@ export class OrdersService {
         return manager.save(Order, order);
       },
     );
+
+    const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const recentCancelCount = await this.orderRepo
+      .createQueryBuilder('o')
+      .where('o.userId = :userId', { userId })
+      .andWhere('o.status = :cancelled', { cancelled: OrderStatus.CANCELLED })
+      .andWhere('o.updatedAt >= :since24h', { since24h })
+      .getCount();
+
+    void this.securityLogService.logEvent({
+      eventType:
+        recentCancelCount >= 3
+          ? SecurityEventType.SUSPICIOUS_CANCEL_SPIKE
+          : SecurityEventType.ORDER_CANCELLED,
+      severity:
+        recentCancelCount >= 3
+          ? SecurityLogSeverity.CRITICAL
+          : SecurityLogSeverity.INFO,
+      userId,
+      targetCode: cancelled.orderCode,
+      detail:
+        recentCancelCount >= 3
+          ? `Phát hiện hủy đơn bất thường: User #${userId} đã hủy ${recentCancelCount} đơn trong 24h (đơn mới nhất: ${cancelled.orderCode})`
+          : `Người dùng #${userId} hủy đơn hàng chờ thanh toán ${cancelled.orderCode}`,
+    });
 
     return {
       message: 'Đã hủy đơn hàng',
