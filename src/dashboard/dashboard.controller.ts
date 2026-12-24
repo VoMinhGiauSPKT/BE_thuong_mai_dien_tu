@@ -8,11 +8,16 @@ import {
   GetAdminDashboardQueryDto,
   GetOrganizerDashboardQueryDto,
 } from './dto/get-dashboard-query.dto.js';
+import { GetSecurityLogsQueryDto } from './dto/get-security-logs-query.dto.js';
+import { SecurityLogService } from './security-log.service.js';
 
 @Roles(UserRole.ADMIN)
 @Controller('admin/dashboard')
 export class AdminDashboardController {
-  constructor(private readonly dashboardService: DashboardService) {}
+  constructor(
+    private readonly dashboardService: DashboardService,
+    private readonly securityLogService: SecurityLogService,
+  ) {}
 
   @Get('overview')
   getAdminOverview(@Query() query: GetAdminDashboardQueryDto) {
@@ -22,6 +27,11 @@ export class AdminDashboardController {
   @Get('system-health')
   getSystemHealth() {
     return this.dashboardService.getSystemHealth();
+  }
+
+  @Get('security-logs')
+  getSecurityLogs(@Query() query: GetSecurityLogsQueryDto) {
+    return this.securityLogService.getLogs(query);
   }
 }
 

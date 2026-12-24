@@ -13,6 +13,11 @@ import { BCRYPT_SALT_ROUNDS } from '../common/constants/security.constants.js';
 import { UserRole } from '../common/enums/user-role.enum.js';
 import type { JwtPayload } from '../common/interfaces/jwt-payload.interface.js';
 import { isDuplicateEntryError } from '../common/utils/db-error.util.js';
+import {
+  SecurityEventType,
+  SecurityLogSeverity,
+} from '../dashboard/enums/security-event-type.enum.js';
+import { SecurityLogService } from '../dashboard/security-log.service.js';
 import { User } from '../users/entities/user.entity.js';
 import { OrganizerStatus } from '../users/enums/organizer-status.enum.js';
 import { serializeUser } from '../users/users.serializer.js';
@@ -30,6 +35,7 @@ export class AuthService {
     private readonly userRepo: Repository<User>,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    private readonly securityLogService: SecurityLogService,
   ) {}
 
   async register(dto: RegisterDto) {
@@ -75,6 +81,12 @@ export class AuthService {
       .getOne();
 
     if (!user) {
+      void this.securityLogService.logEvent({
+        eventType: SecurityEventType.LOGIN_FAILED,
+        severity: SecurityLogSeverity.WARNING,
+        actorEmail: email,
+        detail: `Đăng nhập thất bại: không tìm thấy tài khoản ${email}`,
+      });
       throw new UnauthorizedException('Email hoặc mật khẩu không đúng');
     }
 
@@ -83,10 +95,24 @@ export class AuthService {
       user.passwordHash,
     );
     if (!isPasswordValid) {
+      void this.securityLogService.logEvent({
+        eventType: SecurityEventType.LOGIN_FAILED,
+        severity: SecurityLogSeverity.WARNING,
+        userId: user.id,
+        actorEmail: email,
+        detail: `Đăng nhập thất bại: sai mật khẩu cho tài khoản ${email}`,
+      });
       throw new UnauthorizedException('Email hoặc mật khẩu không đúng');
     }
 
     if (!user.isActive) {
+      void this.securityLogService.logEvent({
+        eventType: SecurityEventType.LOGIN_FAILED,
+        severity: SecurityLogSeverity.CRITICAL,
+        userId: user.id,
+        actorEmail: email,
+        detail: `Tài khoản bị khóa ${email} cố gắng đăng nhập`,
+      });
       throw new UnauthorizedException('Tài khoản đã bị vô hiệu hóa');
     }
 

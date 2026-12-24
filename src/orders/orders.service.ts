@@ -20,6 +20,11 @@ import {
 import { UserRole } from '../common/enums/user-role.enum.js';
 import { isDuplicateEntryError } from '../common/utils/db-error.util.js';
 import { paginateQuery, toLikePattern } from '../common/utils/query.util.js';
+import {
+  SecurityEventType,
+  SecurityLogSeverity,
+} from '../dashboard/enums/security-event-type.enum.js';
+import { SecurityLogService } from '../dashboard/security-log.service.js';
 import { Event } from '../events/entities/event.entity.js';
 import { EventStatus } from '../events/enums/event-status.enum.js';
 import {
@@ -528,6 +533,11 @@ export class OrdersService {
   ) {
     const expectedKey = this.configService.get<string>('SEPAY_API_KEY', '');
     if (!expectedKey || authHeader !== `Apikey ${expectedKey}`) {
+      void this.securityLogService.logEvent({
+        eventType: SecurityEventType.PAYMENT_FAILED,
+        severity: SecurityLogSeverity.CRITICAL,
+        detail: 'SePay Webhook bị từ chối do API Key không hợp lệ',
+      });
       throw new UnauthorizedException('API Key không hợp lệ');
     }
 
