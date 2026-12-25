@@ -4,11 +4,17 @@ import {
   ArrayMinSize,
   IsArray,
   IsInt,
+  IsOptional,
+  IsString,
   Max,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
-import { parseOptionalNumber } from '../../common/utils/transform.util.js';
+import {
+  parseOptionalNumber,
+  trimToUndefined,
+} from '../../common/utils/transform.util.js';
 import { MAX_ORDER_ITEMS, MAX_TICKETS_PER_ITEM } from '../orders.constants.js';
 
 export class CreateOrderItemDto {
@@ -40,4 +46,10 @@ export class CreateOrderDto {
   @ValidateNested({ each: true })
   @Type(() => CreateOrderItemDto)
   items: CreateOrderItemDto[];
+
+  @IsOptional()
+  @Transform(trimToUndefined)
+  @IsString({ message: 'voucherCode phải là chuỗi' })
+  @MaxLength(50, { message: 'Mã giảm giá tối đa 50 ký tự' })
+  voucherCode?: string;
 }

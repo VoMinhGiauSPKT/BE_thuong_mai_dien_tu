@@ -14,6 +14,7 @@ import { SearchModule } from './search/search.module.js';
 import { TicketsModule } from './tickets/tickets.module.js';
 import { UploadsModule } from './uploads/uploads.module.js';
 import { OrdersModule } from './orders/orders.module.js';
+import { VouchersModule } from './vouchers/vouchers.module.js';
 import { CheckInModule } from './check-in/check-in.module.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
 import { RedisModule } from './redis/redis.module.js';
@@ -67,6 +68,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     TicketsModule,
     UploadsModule,
     OrdersModule,
+    VouchersModule,
     CheckInModule,
     DashboardModule,
   ],

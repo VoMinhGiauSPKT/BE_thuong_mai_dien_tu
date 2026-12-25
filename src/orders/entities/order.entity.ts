@@ -43,6 +43,44 @@ export class Order {
   event: Relation<Event>;
 
   @Column({
+    name: 'subtotal_amount',
+    type: 'decimal',
+    precision: 15,
+    scale: 2,
+    default: 0,
+    transformer: decimalTransformer,
+  })
+  subtotalAmount: number;
+
+  @Column({
+    name: 'organizer_discount_amount',
+    type: 'decimal',
+    precision: 15,
+    scale: 2,
+    default: 0,
+    transformer: decimalTransformer,
+  })
+  organizerDiscountAmount: number;
+
+  @Column({
+    name: 'platform_discount_amount',
+    type: 'decimal',
+    precision: 15,
+    scale: 2,
+    default: 0,
+    transformer: decimalTransformer,
+  })
+  platformDiscountAmount: number;
+
+  @Column({
+    name: 'voucher_code',
+    type: 'varchar',
+    length: 50,
+    nullable: true,
+  })
+  voucherCode: string | null;
+
+  @Column({
     name: 'total_amount',
     type: 'decimal',
     precision: 15,

@@ -5,6 +5,7 @@ export enum SecurityEventType {
   PAYMENT_FAILED = 'PAYMENT_FAILED',
   CHECKIN_DUPLICATE = 'CHECKIN_DUPLICATE',
   CHECKIN_INVALID = 'CHECKIN_INVALID',
+  VOUCHER_ABUSE = 'VOUCHER_ABUSE',
 }
 
 export enum SecurityLogSeverity {

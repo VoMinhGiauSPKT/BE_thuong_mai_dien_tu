@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { SecurityLogsModule } from '../dashboard/security-logs.module.js';
 import { Event } from '../events/entities/event.entity.js';
+import { VouchersModule } from '../vouchers/vouchers.module.js';
 import { OrderItem } from './entities/order-item.entity.js';
 import { Order } from './entities/order.entity.js';
 import {
@@ -16,6 +17,7 @@ import { OrdersService } from './orders.service.js';
   imports: [
     TypeOrmModule.forFeature([Order, OrderItem, Event]),
     SecurityLogsModule,
+    VouchersModule,
   ],
   controllers: [
     OrdersController,

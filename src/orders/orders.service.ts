@@ -34,6 +34,8 @@ import {
 import { TicketTier } from '../tickets/entities/ticket-tier.entity.js';
 import { Ticket } from '../tickets/entities/ticket.entity.js';
 import { TicketStatus } from '../tickets/enums/ticket-status.enum.js';
+import { calculateIntegerFeeBreakdown } from '../vouchers/vouchers.pricing.js';
+import { VouchersService } from '../vouchers/vouchers.service.js';
 import { CreateOrderDto } from './dto/create-order.dto.js';
 import { GetAdminOrdersQueryDto } from './dto/get-admin-orders-query.dto.js';
 import { GetOrdersQueryDto } from './dto/get-orders-query.dto.js';
@@ -44,8 +46,9 @@ import { OrderStatus } from './enums/order-status.enum.js';
 import {
   DEFAULT_ORDER_HOLD_MINUTES,
   DEFAULT_PAYMENT_METHOD,
+  EXPIRE_PENDING_BATCH_SIZE,
+  FREE_VOUCHER_PAYMENT_METHOD,
   ORDER_SORT_COLUMNS,
-  PLATFORM_FEE_RATE,
   SUSPICIOUS_CANCEL_THRESHOLD,
   SUSPICIOUS_CANCEL_WINDOW_HOURS,
   VIETQR_PAYMENT_METHOD,
@@ -63,6 +66,7 @@ export class OrdersService {
     private readonly configService: ConfigService,
     private readonly orderHoldService: OrderHoldService,
     private readonly securityLogService: SecurityLogService,
+    private readonly vouchersService: VouchersService,
   ) {}
 
   private getHoldDurationMs(): number {
@@ -183,10 +187,8 @@ export class OrdersService {
     }
   }
 
-  private calculateFeeBreakdown(totalAmount: number) {
-    const platformFee = Number((totalAmount * PLATFORM_FEE_RATE).toFixed(2));
-    const organizerNetAmount = Number((totalAmount - platformFee).toFixed(2));
-    return { platformFee, organizerNetAmount };
+  private calculateFeeBreakdown(billableAmount: number) {
+    return calculateIntegerFeeBreakdown(billableAmount);
   }
 
   private async fulfillOrderPayment(
@@ -252,9 +254,16 @@ export class OrdersService {
       await manager.save(TicketTier, updatedTiers);
     }
 
-    const { platformFee, organizerNetAmount } = this.calculateFeeBreakdown(
-      Number(order.totalAmount),
+    const subtotalAmount =
+      Number(order.subtotalAmount) > 0
+        ? Number(order.subtotalAmount)
+        : Number(order.totalAmount);
+    const billableAmount = Math.max(
+      0,
+      subtotalAmount - Number(order.organizerDiscountAmount ?? 0),
     );
+    const { platformFee, organizerNetAmount } =
+      this.calculateFeeBreakdown(billableAmount);
     order.platformFee = platformFee;
     order.organizerNetAmount = organizerNetAmount;
     order.status = OrderStatus.PAID;
@@ -262,6 +271,7 @@ export class OrdersService {
     order.paymentRef = paymentRef;
     order.paidAt = new Date();
     await manager.save(Order, order);
+    await this.vouchersService.confirmOrderVoucher(manager, order.id);
 
     try {
       await manager.save(Ticket, ticketsToCreate);
@@ -397,7 +407,12 @@ export class OrdersService {
       savedOrder = await this.orderRepo.manager.transaction(async (manager) => {
         const freshEvent = await manager.findOne(Event, {
           where: { id: dto.eventId },
-          select: { id: true, status: true },
+          select: {
+            id: true,
+            status: true,
+            organizerId: true,
+            categoryId: true,
+          },
         });
         this.assertEventOpenForSale(freshEvent);
 
@@ -407,22 +422,58 @@ export class OrdersService {
         const freshTierMap = new Map(freshTiers.map((t) => [t.id, t]));
         this.assertTiersAvailable(freshTierMap, sortedItems);
 
-        let createdOrder: Order;
+        const subtotalAmount = Math.round(totalAmount);
+        let organizerDiscountAmount = 0;
+        let platformDiscountAmount = 0;
+        let finalTotalAmount = subtotalAmount;
+        let appliedVoucherCode: string | null = null;
+        let reservedVoucher:
+          | Awaited<ReturnType<VouchersService['reserveVoucherForOrder']>>
+          | null = null;
+
+        if (dto.voucherCode) {
+          reservedVoucher = await this.vouchersService.reserveVoucherForOrder(
+            manager,
+            {
+              userId,
+              event: freshEvent,
+              subtotalAmount,
+              voucherCode: dto.voucherCode,
+            },
+          );
+          organizerDiscountAmount =
+            reservedVoucher.pricing.organizerDiscountAmount;
+          platformDiscountAmount =
+            reservedVoucher.pricing.platformDiscountAmount;
+          finalTotalAmount = reservedVoucher.pricing.totalAmount;
+          appliedVoucherCode = reservedVoucher.voucher.code;
+        }
+
+        const isFreeOrder = finalTotalAmount === 0;
+        const billableAmount = subtotalAmount - organizerDiscountAmount;
         const { platformFee, organizerNetAmount } =
-          this.calculateFeeBreakdown(totalAmount);
+          this.calculateFeeBreakdown(billableAmount);
+
+        let createdOrder: Order;
         try {
           const orderEntity = manager.create(Order, {
             orderCode,
             userId,
             eventId: event.id,
-            totalAmount,
+            subtotalAmount,
+            organizerDiscountAmount,
+            platformDiscountAmount,
+            voucherCode: appliedVoucherCode,
+            totalAmount: finalTotalAmount,
             platformFee,
             organizerNetAmount,
             status: OrderStatus.PENDING,
-            paymentMethod: DEFAULT_PAYMENT_METHOD,
+            paymentMethod: isFreeOrder
+              ? FREE_VOUCHER_PAYMENT_METHOD
+              : DEFAULT_PAYMENT_METHOD,
             paymentRef: null,
             paidAt: null,
-            expiresAt,
+            expiresAt: isFreeOrder ? null : expiresAt,
           });
           createdOrder = await manager.save(Order, orderEntity);
         } catch (error) {
@@ -442,6 +493,26 @@ export class OrdersService {
         );
         await manager.save(OrderItem, itemEntities);
 
+        if (reservedVoucher) {
+          await this.vouchersService.createVoucherUsageRecord(manager, {
+            voucher: reservedVoucher.voucher,
+            orderId: createdOrder.id,
+            userId,
+            discountAmount: reservedVoucher.pricing.discountAmount,
+            immediatePaid: isFreeOrder,
+          });
+        }
+
+        if (isFreeOrder) {
+          const fulfilled = await this.fulfillOrderPayment(
+            manager,
+            createdOrder,
+            FREE_VOUCHER_PAYMENT_METHOD,
+            `FREE-${orderCode}`,
+          );
+          return fulfilled.order;
+        }
+
         return createdOrder;
       });
     } catch (error) {
@@ -449,12 +520,23 @@ export class OrdersService {
       throw error;
     }
 
-    const detail = await this.createOrderQuery()
-      .where('order.id = :id', { id: savedOrder.id })
-      .getOne();
+    if (savedOrder.status === OrderStatus.PAID) {
+      await this.orderHoldService.releaseHolds(orderCode, tierIds);
+    }
+
+    const detailQuery = this.createOrderQuery().where('order.id = :id', {
+      id: savedOrder.id,
+    });
+    if (savedOrder.status === OrderStatus.PAID) {
+      detailQuery.leftJoinAndSelect('order.tickets', 'tickets');
+    }
+    const detail = await detailQuery.getOne();
 
     return {
-      message: 'Tạo đơn hàng thành công',
+      message:
+        savedOrder.status === OrderStatus.PAID
+          ? 'Đặt vé miễn phí thành công và đã xuất vé QR'
+          : 'Tạo đơn hàng thành công',
       order: this.withRemainingSeconds(detail ?? savedOrder),
     };
   }
@@ -484,6 +566,7 @@ export class OrdersService {
         if (order.expiresAt && order.expiresAt.getTime() < Date.now()) {
           order.status = OrderStatus.CANCELLED;
           await manager.save(Order, order);
+          await this.vouchersService.releaseOrderVoucher(manager, order.id);
           const tierIds = await this.getOrderTierIds(manager, order.id);
           return {
             expired: true as const,
@@ -709,6 +792,7 @@ export class OrdersService {
 
         order.status = OrderStatus.CANCELLED;
         const saved = await manager.save(Order, order);
+        await this.vouchersService.releaseOrderVoucher(manager, saved.id);
         const tierIds = await this.getOrderTierIds(manager, saved.id);
 
         return {
@@ -877,19 +961,58 @@ export class OrdersService {
 
   @Cron(CronExpression.EVERY_MINUTE)
   async expirePendingOrders(): Promise<void> {
-    const result = await this.orderRepo
-      .createQueryBuilder()
-      .update(Order)
-      .set({ status: OrderStatus.CANCELLED })
-      .where('status = :pending', { pending: OrderStatus.PENDING })
-      .andWhere('expiresAt IS NOT NULL')
-      .andWhere('expiresAt < :now', { now: new Date() })
-      .execute();
+    const now = new Date();
+    const expiredCandidates = await this.orderRepo
+      .createQueryBuilder('order')
+      .select(['order.id'])
+      .where('order.status = :pending', { pending: OrderStatus.PENDING })
+      .andWhere('order.expiresAt IS NOT NULL')
+      .andWhere('order.expiresAt < :now', { now })
+      .orderBy('order.id', 'ASC')
+      .limit(EXPIRE_PENDING_BATCH_SIZE)
+      .getMany();
 
-    if (result.affected && result.affected > 0) {
-      this.logger.log(
-        `Cancelled ${result.affected} expired pending order(s)`,
+    if (expiredCandidates.length === 0) return;
+
+    let cancelledCount = 0;
+    const holdsToRelease: Array<{ orderCode: string; tierIds: number[] }> = [];
+
+    for (const candidate of expiredCandidates) {
+      const released = await this.orderRepo.manager.transaction(
+        async (manager) => {
+          const order = await manager.findOne(Order, {
+            where: { id: candidate.id },
+            lock: { mode: 'pessimistic_write' },
+          });
+          if (
+            !order ||
+            order.status !== OrderStatus.PENDING ||
+            !order.expiresAt ||
+            order.expiresAt.getTime() >= Date.now()
+          ) {
+            return null;
+          }
+
+          order.status = OrderStatus.CANCELLED;
+          await manager.save(Order, order);
+          await this.vouchersService.releaseOrderVoucher(manager, order.id);
+          const tierIds = await this.getOrderTierIds(manager, order.id);
+          return { orderCode: order.orderCode, tierIds };
+        },
       );
+
+      if (released) {
+        cancelledCount += 1;
+        holdsToRelease.push(released);
+      }
+    }
+
+    for (const hold of holdsToRelease) {
+      await this.orderHoldService.releaseHolds(hold.orderCode, hold.tierIds);
+    }
+
+    if (cancelledCount > 0) {
+      this.logger.log(`Cancelled ${cancelledCount} expired pending order(s)`);
     }
   }
 }
