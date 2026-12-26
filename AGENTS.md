@@ -1,5 +1,7 @@
 # AGENTS.md
 
+Trước khi thiết kế, chỉnh sửa code hoặc nghiệm thu tính năng (cả Backend `f:\betmdt` lẫn Frontend `f:\fetmdt`), bắt buộc đọc và tuân thủ đầy đủ phạm vi, ràng buộc và output kỳ vọng trong [`ACCEPTANCE_CRITERIA.md`](./ACCEPTANCE_CRITERIA.md).
+
 ## NestJS
 
 This app's version of NestJS is likely newer than what you know. https://docs.nestjs.com/llms.txt indexes its documentation, with a markdown page per chapter.

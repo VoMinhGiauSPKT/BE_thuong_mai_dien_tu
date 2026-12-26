@@ -33,7 +33,10 @@ export class UploadsService {
     }
   }
 
-  async uploadImage(file?: UploadedImageFile) {
+  async uploadImage(
+    file?: UploadedImageFile,
+    folder = CLOUDINARY_EVENT_FOLDER,
+  ) {
     if (!this.isConfigured) {
       throw new InternalServerErrorException('Thiếu cấu hình Cloudinary');
     }
@@ -56,7 +59,7 @@ export class UploadsService {
     const result = await new Promise<UploadApiResponse>((resolve, reject) => {
       const uploadStream = cloudinary.uploader.upload_stream(
         {
-          folder: CLOUDINARY_EVENT_FOLDER,
+          folder,
           resource_type: 'image',
         },
         (error, uploadResult) => {

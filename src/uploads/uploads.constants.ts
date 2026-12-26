@@ -8,3 +8,4 @@ export const ALLOWED_IMAGE_MIME_TYPES = new Set([
 ]);
 
 export const CLOUDINARY_EVENT_FOLDER = 'eventhub/events';
+export const CLOUDINARY_COMPLAINT_FOLDER = 'eventhub/complaints';
