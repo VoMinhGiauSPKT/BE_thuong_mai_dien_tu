@@ -1,4 +1,10 @@
 export const MAX_METRICS_BUFFER_SIZE = 1000;
+export const OTEL_EXPORT_INTERVAL_MS = 30_000;
+export const MIN_OTEL_EXPORT_INTERVAL_MS = 1_000;
+export const OTEL_DEFAULT_SERVICE_NAME = 'betmdt-backend';
+export const HTTP_DURATION_HISTOGRAM_BUCKETS = [
+  0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10,
+];
 export const DEFAULT_DASHBOARD_DAYS = 7;
 export const ALLOWED_DASHBOARD_DAYS = [7, 30, 90] as const;
 export const TOP_EVENTS_LIMIT = 5;
