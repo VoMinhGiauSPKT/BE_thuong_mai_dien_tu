@@ -1,6 +1,10 @@
-import { Module } from '@nestjs/common';
+import {
+  Module,
+  type MiddlewareConsumer,
+  type NestModule,
+} from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_GUARD } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { createObserveModule } from '@nestjs/observe';
@@ -16,9 +20,11 @@ import { UploadsModule } from './uploads/uploads.module.js';
 import { OrdersModule } from './orders/orders.module.js';
 import { VouchersModule } from './vouchers/vouchers.module.js';
 import { CheckInModule } from './check-in/check-in.module.js';
+import { ComplaintsModule } from './complaints/complaints.module.js';
+import { DB_MIGRATIONS } from './database/migrations/index.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
 import { RedisModule } from './redis/redis.module.js';
-import { MetricsInterceptor } from './dashboard/metrics.interceptor.js';
+import { MetricsMiddleware } from './dashboard/metrics.middleware.js';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
 import { RolesGuard } from './common/guards/roles.guard.js';
 
@@ -46,7 +52,10 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
         database: config.get<string>('DB_NAME', 'event_ticketing_db'),
         charset: 'utf8mb4',
         autoLoadEntities: true,
-        synchronize: true,
+        synchronize: config.get<string>('DB_SYNCHRONIZE') === 'true',
+        migrations: DB_MIGRATIONS,
+        migrationsRun:
+          config.get<string>('DB_MIGRATIONS_RUN', 'true') !== 'false',
         extra: {
           allowPublicKeyRetrieval: true,
         },
@@ -70,6 +79,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     OrdersModule,
     VouchersModule,
     CheckInModule,
+    ComplaintsModule,
     DashboardModule,
   ],
   controllers: [AppController],
@@ -84,10 +94,10 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       provide: APP_GUARD,
       useClass: RolesGuard,
     },
-    {
-      provide: APP_INTERCEPTOR,
-      useClass: MetricsInterceptor,
-    },
   ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer): void {
+    consumer.apply(MetricsMiddleware).forRoutes('*');
+  }
+}

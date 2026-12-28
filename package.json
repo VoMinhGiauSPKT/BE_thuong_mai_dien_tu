@@ -19,7 +19,11 @@
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
-    "test:e2e": "vitest run --config ./vitest.config.e2e.ts"
+    "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
+    "typeorm": "tsx ./node_modules/typeorm/cli.js -d src/database/data-source.ts",
+    "migration:show": "tsx ./node_modules/typeorm/cli.js -d src/database/data-source.ts migration:show",
+    "migration:run": "tsx ./node_modules/typeorm/cli.js -d src/database/data-source.ts migration:run",
+    "migration:revert": "tsx ./node_modules/typeorm/cli.js -d src/database/data-source.ts migration:revert"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",
@@ -30,6 +34,11 @@
     "@nestjs/platform-express": "^12.0.1",
     "@nestjs/schedule": "^12.0.5",
     "@nestjs/typeorm": "^12.0.3",
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/exporter-metrics-otlp-http": "^0.303.0",
+    "@opentelemetry/resources": "^3.2.0",
+    "@opentelemetry/sdk-metrics": "^3.2.0",
+    "@opentelemetry/semantic-conventions": "^1.45.0",
     "bcrypt": "^6.0.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
