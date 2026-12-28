@@ -84,14 +84,13 @@ function serializeComplaintBase(complaint: EventComplaint) {
   return {
     id: complaint.id,
     eventId: complaint.eventId,
+    target: complaint.target,
     title: complaint.title,
     content: complaint.content,
     imageUrl: complaint.imageUrl,
     attendedTiers,
     attendedTierNames,
     status: complaint.status,
-    adminReply: complaint.adminReply,
-    adminRepliedAt: complaint.adminRepliedAt,
     handledAt: complaint.handledAt,
     createdAt: complaint.createdAt,
     updatedAt: complaint.updatedAt,
@@ -103,6 +102,10 @@ export function serializeCustomerComplaint(complaint: EventComplaint) {
 
   return {
     ...serializeComplaintBase(complaint),
+    organizerReply: complaint.organizerReply ?? null,
+    organizerRepliedAt: complaint.organizerRepliedAt ?? null,
+    adminReply: complaint.adminReply ?? null,
+    adminRepliedAt: complaint.adminRepliedAt ?? null,
     canEdit: canModify,
     canDelete: canModify,
     isLocked: !canModify,
@@ -113,6 +116,8 @@ export function serializeCustomerComplaint(complaint: EventComplaint) {
 export function serializeOrganizerComplaint(complaint: EventComplaint) {
   return {
     ...serializeComplaintBase(complaint),
+    organizerReply: complaint.organizerReply ?? null,
+    organizerRepliedAt: complaint.organizerRepliedAt ?? null,
     complainer: complaint.user
       ? {
           id: complaint.user.id,
@@ -128,6 +133,8 @@ export function serializeAdminComplaint(complaint: EventComplaint) {
     ...serializeComplaintBase(complaint),
     intakeReply: complaint.intakeReply ?? null,
     intakeRepliedAt: complaint.intakeRepliedAt ?? null,
+    adminReply: complaint.adminReply ?? null,
+    adminRepliedAt: complaint.adminRepliedAt ?? null,
     handledBy: complaint.handledBy,
     handler: complaint.handler
       ? {

@@ -14,10 +14,12 @@ import {
 import { Event } from '../../events/entities/event.entity.js';
 import { User } from '../../users/entities/user.entity.js';
 import { ComplaintStatus } from '../enums/complaint-status.enum.js';
+import { ComplaintTarget } from '../enums/complaint-target.enum.js';
 import type { ComplaintTicketTier } from './complaint-ticket-tier.entity.js';
 
-@Unique(['userId', 'eventId'])
+@Unique(['userId', 'eventId', 'target'])
 @Index(['eventId', 'status', 'createdAt'])
+@Index(['target', 'status', 'createdAt'])
 @Index(['userId', 'createdAt'])
 @Index(['status', 'createdAt'])
 @Entity('event_complaints')
@@ -39,6 +41,13 @@ export class EventComplaint {
   @JoinColumn({ name: 'event_id' })
   event: Relation<Event>;
 
+  @Column({
+    type: 'enum',
+    enum: ComplaintTarget,
+    default: ComplaintTarget.ADMIN,
+  })
+  target: ComplaintTarget;
+
   @Column({ type: 'varchar', length: 150 })
   title: string;
 
@@ -54,6 +63,12 @@ export class EventComplaint {
     default: ComplaintStatus.PENDING,
   })
   status: ComplaintStatus;
+
+  @Column({ name: 'organizer_reply', type: 'text', nullable: true })
+  organizerReply: string | null;
+
+  @Column({ name: 'organizer_replied_at', type: 'datetime', nullable: true })
+  organizerRepliedAt: Date | null;
 
   @Column({ name: 'admin_reply', type: 'text', nullable: true })
   adminReply: string | null;

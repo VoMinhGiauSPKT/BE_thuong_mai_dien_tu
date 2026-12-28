@@ -10,6 +10,7 @@ import { AppModule } from '../src/app.module.js';
 import { UserRole } from '../src/common/enums/user-role.enum.js';
 import { EventComplaint } from '../src/complaints/entities/event-complaint.entity.js';
 import { ComplaintStatus } from '../src/complaints/enums/complaint-status.enum.js';
+import { ComplaintTarget } from '../src/complaints/enums/complaint-target.enum.js';
 import { User } from '../src/users/entities/user.entity.js';
 
 interface TestResponseMeta {
@@ -17,6 +18,20 @@ interface TestResponseMeta {
   page: number;
   perPage: number;
   pageCount: number;
+}
+
+interface TestCustomerComplaint {
+  id: number;
+  target: ComplaintTarget;
+  status: ComplaintStatus;
+  organizerReply: string | null;
+  adminReply: string | null;
+  imageUrl: string | null;
+  attendedTiers: Array<{ tierId: number | null; tierName: string }>;
+  attendedTierNames: string[];
+  canEdit: boolean;
+  canDelete: boolean;
+  isLocked: boolean;
 }
 
 interface TestCustomerEventItem {
@@ -27,26 +42,19 @@ interface TestCustomerEventItem {
     title: string;
   };
   usedTiers: Array<{ id: number; name: string; count: number }>;
-  hasComplaint: boolean;
-  complaint: {
-    id: number;
-    status: ComplaintStatus;
-    adminReply: string | null;
-    imageUrl: string | null;
-    attendedTiers: Array<{ tierId: number | null; tierName: string }>;
-    attendedTierNames: string[];
-    canEdit: boolean;
-    canDelete: boolean;
-    isLocked: boolean;
-  } | null;
+  hasOrganizerComplaint: boolean;
+  organizerComplaint: TestCustomerComplaint | null;
+  hasAdminComplaint: boolean;
+  adminComplaint: TestCustomerComplaint | null;
 }
 
 interface TestOrganizerResponse {
   data: Array<{
     id: number;
     eventId: number;
+    target: ComplaintTarget;
     status: ComplaintStatus;
-    adminReply: string | null;
+    organizerReply: string | null;
     complainer?: { id: number; fullName: string; email?: string };
   }>;
   meta: TestResponseMeta;
@@ -195,12 +203,13 @@ describe('Complaints 3-party workflow (e2e)', () => {
     expect(customerListBody.meta.page).toBe(1);
     expect(customerListBody.data.some((item) => item.eventId === 2)).toBe(true);
 
-    // 4. Rejects legacy rating/images fields & invalid tiers (400)
+    // 4. Rejects legacy rating/images fields & invalid target/tiers (400)
     await request(app.getHttpServer())
       .post('/complaints')
       .set('Authorization', `Bearer ${customer1Token}`)
       .send({
         eventId: 2,
+        target: ComplaintTarget.ADMIN,
         title: 'Sai schema cũ',
         content: 'Nội dung kiểm tra ValidationPipe.',
         rating: 5,
@@ -212,18 +221,39 @@ describe('Complaints 3-party workflow (e2e)', () => {
       .set('Authorization', `Bearer ${customer1Token}`)
       .send({
         eventId: 2,
+        target: ComplaintTarget.ADMIN,
         title: 'Thiếu quyền hạng vé',
         content: 'Nội dung kiểm tra chọn hạng vé.',
         selectedTierIds: [1],
       })
       .expect(400);
 
-    // 5. Customer1 creates complaint on Event 2 with 1 image and 1 tier snapshot
-    const createRes = await request(app.getHttpServer())
+    // 5. Customer1 creates BOTH an ORGANIZER complaint AND an ADMIN complaint on Event 2
+    const createOrgRes = await request(app.getHttpServer())
       .post('/complaints')
       .set('Authorization', `Bearer ${customer1Token}`)
       .send({
         eventId: 2,
+        target: ComplaintTarget.ORGANIZER,
+        title: 'E2E Ghế ngồi khu Workshop bị hư',
+        content: 'Ghế bị lung lay và khu vực ngồi có mùi ẩm mốc.',
+        selectedTierIds: [4],
+        imageUrl: 'https://example.com/e2e-seat.jpg',
+      })
+      .expect(201);
+
+    const orgComplaint = (
+      createOrgRes.body as { complaint: TestCustomerComplaint }
+    ).complaint;
+    createdComplaintIds.push(orgComplaint.id);
+    expect(orgComplaint.target).toBe(ComplaintTarget.ORGANIZER);
+
+    const createAdminRes = await request(app.getHttpServer())
+      .post('/complaints')
+      .set('Authorization', `Bearer ${customer1Token}`)
+      .send({
+        eventId: 2,
+        target: ComplaintTarget.ADMIN,
         title: 'E2E Check-in khu vực Workshop chậm',
         content: 'Xếp hàng 45 phút chưa vào được hội trường chính.',
         selectedTierIds: [4],
@@ -232,12 +262,11 @@ describe('Complaints 3-party workflow (e2e)', () => {
       .expect(201);
 
     const createdComplaint = (
-      createRes.body as {
-        complaint: NonNullable<TestCustomerEventItem['complaint']>;
-      }
+      createAdminRes.body as { complaint: TestCustomerComplaint }
     ).complaint;
     createdComplaintIds.push(createdComplaint.id);
 
+    expect(createdComplaint.target).toBe(ComplaintTarget.ADMIN);
     expect(createdComplaint.status).toBe(ComplaintStatus.PENDING);
     expect(createdComplaint.attendedTiers).toEqual([
       { tierId: 4, tierName: 'Standard Pass' },
@@ -245,14 +274,27 @@ describe('Complaints 3-party workflow (e2e)', () => {
     expect(createdComplaint.imageUrl).toBe('https://example.com/e2e-proof.jpg');
     expect(createdComplaint.canEdit).toBe(true);
 
-    // 6. Duplicate complaint on same event blocked (409)
+    // 6. Duplicate complaint on same (eventId, target) blocked (409)
     await request(app.getHttpServer())
       .post('/complaints')
       .set('Authorization', `Bearer ${customer1Token}`)
       .send({
         eventId: 2,
+        target: ComplaintTarget.ADMIN,
         title: 'Khiếu nại trùng',
         content: 'Gửi lần thứ 2 cho cùng một sự kiện.',
+        selectedTierIds: [4],
+      })
+      .expect(409);
+
+    await request(app.getHttpServer())
+      .post('/complaints')
+      .set('Authorization', `Bearer ${customer1Token}`)
+      .send({
+        eventId: 2,
+        target: ComplaintTarget.ORGANIZER,
+        title: 'Khiếu nại BTC trùng',
+        content: 'Gửi lần thứ 2 cho cùng Nhà tổ chức.',
         selectedTierIds: [4],
       })
       .expect(409);
@@ -264,7 +306,7 @@ describe('Complaints 3-party workflow (e2e)', () => {
       .send({ title: 'Sửa trộm đơn' })
       .expect(403);
 
-    // 8. Customer1 updates title, clears imageUrl (null), and updates snapshot to 2 tiers
+    // 8. Customer1 updates ADMIN complaint title, clears imageUrl (null), and updates snapshot to 2 tiers
     const patchRes = await request(app.getHttpServer())
       .patch(`/complaints/${createdComplaint.id}`)
       .set('Authorization', `Bearer ${customer1Token}`)
@@ -275,9 +317,7 @@ describe('Complaints 3-party workflow (e2e)', () => {
       })
       .expect(200);
     const updatedComplaint = (
-      patchRes.body as {
-        complaint: NonNullable<TestCustomerEventItem['complaint']>;
-      }
+      patchRes.body as { complaint: TestCustomerComplaint }
     ).complaint;
     expect(updatedComplaint.imageUrl).toBeNull();
     expect(updatedComplaint.attendedTierNames).toEqual([
@@ -285,7 +325,8 @@ describe('Complaints 3-party workflow (e2e)', () => {
       'Pro Builder',
     ]);
 
-    // 9. Organizer isolation & categoryId filter & PII omission (pending tab)
+    // 9. Strict channel isolation + Organizer inline reply flow
+    // 9a. Organizer (org2) sees ONLY ORGANIZER complaint (NOT ADMIN complaint), org1 sees none
     const orgForeignRes = await request(app.getHttpServer())
       .get('/organizer/complaints?categoryId=2')
       .set('Authorization', `Bearer ${org1Token}`)
@@ -297,9 +338,9 @@ describe('Complaints 3-party workflow (e2e)', () => {
       .get('/organizer/complaints?page=1&perPage=10&categoryId=9999')
       .set('Authorization', `Bearer ${org2Token}`)
       .expect(200);
-    const orgWrongCategoryBody =
-      orgWrongCategoryRes.body as TestOrganizerResponse;
-    expect(orgWrongCategoryBody.data).toEqual([]);
+    expect((orgWrongCategoryRes.body as TestOrganizerResponse).data).toEqual(
+      [],
+    );
 
     const orgPendingRes = await request(app.getHttpServer())
       .get(
@@ -308,14 +349,87 @@ describe('Complaints 3-party workflow (e2e)', () => {
       .set('Authorization', `Bearer ${org2Token}`)
       .expect(200);
     const orgPendingBody = orgPendingRes.body as TestOrganizerResponse;
-    const foundPending = orgPendingBody.data.find(
-      (item) => item.id === createdComplaint.id,
+    expect(
+      orgPendingBody.data.some((item) => item.id === orgComplaint.id),
+    ).toBe(true);
+    expect(
+      orgPendingBody.data.some((item) => item.id === createdComplaint.id),
+    ).toBe(false);
+    const foundOrgPending = orgPendingBody.data.find(
+      (item) => item.id === orgComplaint.id,
     );
-    expect(foundPending).toBeDefined();
-    expect(foundPending?.status).toBe(ComplaintStatus.PENDING);
-    expect(foundPending?.complainer?.email).toBeUndefined();
+    expect(foundOrgPending?.status).toBe(ComplaintStatus.PENDING);
+    expect(foundOrgPending?.complainer?.email).toBeUndefined();
 
-    // 10. Admin detail endpoint + move complaint to PROCESSING -> Customer locks & Organizer sees under processing tab
+    // 9b. Admin cannot view or handle ORGANIZER complaint (404 strict isolation)
+    await request(app.getHttpServer())
+      .get(`/admin/complaints/${orgComplaint.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(404);
+    await request(app.getHttpServer())
+      .patch(`/admin/complaints/${orgComplaint.id}/handle`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: ComplaintStatus.RESOLVED, adminReply: 'Can thiệp chéo' })
+      .expect(404);
+
+    // 9c. Organizer cannot reply to ADMIN complaint (404) or foreign organizer's complaint (403)
+    await request(app.getHttpServer())
+      .patch(`/organizer/complaints/${createdComplaint.id}/reply`)
+      .set('Authorization', `Bearer ${org2Token}`)
+      .send({ reply: 'BTC trả lời chéo đơn Admin' })
+      .expect(404);
+
+    await request(app.getHttpServer())
+      .patch(`/organizer/complaints/${orgComplaint.id}/reply`)
+      .set('Authorization', `Bearer ${org1Token}`)
+      .send({ reply: 'BTC khác trả lời' })
+      .expect(403);
+
+    // 9d. Organizer replies to ORGANIZER complaint -> RESOLVED + locks both Customer and Organizer edits
+    await request(app.getHttpServer())
+      .patch(`/organizer/complaints/${orgComplaint.id}/reply`)
+      .set('Authorization', `Bearer ${org2Token}`)
+      .send({ reply: '   ' })
+      .expect(400);
+
+    const orgReplyRes = await request(app.getHttpServer())
+      .patch(`/organizer/complaints/${orgComplaint.id}/reply`)
+      .set('Authorization', `Bearer ${org2Token}`)
+      .send({ reply: 'BTC đã thay ghế mới và xử lý mùi khu Workshop.' })
+      .expect(200);
+    const repliedOrgBody = orgReplyRes.body as {
+      complaint: { status: ComplaintStatus; organizerReply: string | null };
+    };
+    expect(repliedOrgBody.complaint.status).toBe(ComplaintStatus.RESOLVED);
+    expect(repliedOrgBody.complaint.organizerReply).toBe(
+      'BTC đã thay ghế mới và xử lý mùi khu Workshop.',
+    );
+
+    // Re-reply after RESOLVED is blocked (400), Customer edits locked (403)
+    await request(app.getHttpServer())
+      .patch(`/organizer/complaints/${orgComplaint.id}/reply`)
+      .set('Authorization', `Bearer ${org2Token}`)
+      .send({ reply: 'Sửa lại phản hồi' })
+      .expect(400);
+    await request(app.getHttpServer())
+      .patch(`/complaints/${orgComplaint.id}`)
+      .set('Authorization', `Bearer ${customer1Token}`)
+      .send({ title: 'Sửa sau khi BTC phản hồi' })
+      .expect(403);
+
+    const orgResolvedRes = await request(app.getHttpServer())
+      .get(
+        '/organizer/complaints?page=1&perPage=10&categoryId=2&handlingStatus=resolved',
+      )
+      .set('Authorization', `Bearer ${org2Token}`)
+      .expect(200);
+    expect(
+      (orgResolvedRes.body as TestOrganizerResponse).data.some(
+        (item) => item.id === orgComplaint.id,
+      ),
+    ).toBe(true);
+
+    // 10. Admin detail endpoint (ADMIN channel only) + move complaint to PROCESSING -> Customer ADMIN tab locks
     const adminDetailRes = await request(app.getHttpServer())
       .get(`/admin/complaints/${createdComplaint.id}`)
       .set('Authorization', `Bearer ${adminToken}`)
@@ -336,7 +450,7 @@ describe('Complaints 3-party workflow (e2e)', () => {
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
         status: ComplaintStatus.PROCESSING,
-        adminReply: 'Admin đã tiếp nhận và đang kiểm tra cùng BTC.',
+        adminReply: 'Admin đã tiếp nhận và đang kiểm tra.',
       })
       .expect(200);
 
@@ -355,10 +469,18 @@ describe('Complaints 3-party workflow (e2e)', () => {
       .set('Authorization', `Bearer ${customer1Token}`)
       .expect(200);
     const cusProcessingItem = cusProcessingRes.body as TestCustomerEventItem;
-    expect(cusProcessingItem.complaint?.status).toBe(ComplaintStatus.PROCESSING);
-    expect(cusProcessingItem.complaint?.isLocked).toBe(true);
-    expect(cusProcessingItem.complaint?.canEdit).toBe(false);
-    expect(cusProcessingItem.complaint?.canDelete).toBe(false);
+    expect(cusProcessingItem.organizerComplaint?.status).toBe(
+      ComplaintStatus.RESOLVED,
+    );
+    expect(cusProcessingItem.organizerComplaint?.organizerReply).toBe(
+      'BTC đã thay ghế mới và xử lý mùi khu Workshop.',
+    );
+    expect(cusProcessingItem.adminComplaint?.status).toBe(
+      ComplaintStatus.PROCESSING,
+    );
+    expect(cusProcessingItem.adminComplaint?.isLocked).toBe(true);
+    expect(cusProcessingItem.adminComplaint?.canEdit).toBe(false);
+    expect(cusProcessingItem.adminComplaint?.canDelete).toBe(false);
 
     await request(app.getHttpServer())
       .patch(`/complaints/${createdComplaint.id}`)
@@ -370,17 +492,6 @@ describe('Complaints 3-party workflow (e2e)', () => {
       .set('Authorization', `Bearer ${customer1Token}`)
       .expect(403);
 
-    const orgProcessingRes = await request(app.getHttpServer())
-      .get(
-        '/organizer/complaints?page=1&perPage=10&categoryId=2&handlingStatus=processing',
-      )
-      .set('Authorization', `Bearer ${org2Token}`)
-      .expect(200);
-    const orgProcessingBody = orgProcessingRes.body as TestOrganizerResponse;
-    expect(
-      orgProcessingBody.data.some((item) => item.id === createdComplaint.id),
-    ).toBe(true);
-
     // 11. Admin RESOLVED requires non-empty adminReply (400)
     await request(app.getHttpServer())
       .patch(`/admin/complaints/${createdComplaint.id}/handle`)
@@ -391,7 +502,7 @@ describe('Complaints 3-party workflow (e2e)', () => {
       })
       .expect(400);
 
-    // 12. Admin resolves -> all 3 sides see final result while intakeReply stays preserved, and RESOLVED becomes immutable
+    // 12. Admin resolves -> Customer sees adminReply, Admin list excludes ORGANIZER complaint, RESOLVED immutable
     const adminResolveRes = await request(app.getHttpServer())
       .patch(`/admin/complaints/${createdComplaint.id}/handle`)
       .set('Authorization', `Bearer ${adminToken}`)
@@ -409,7 +520,7 @@ describe('Complaints 3-party workflow (e2e)', () => {
       }
     ).complaint;
     expect(adminResolvedComplaint.intakeReply).toBe(
-      'Admin đã tiếp nhận và đang kiểm tra cùng BTC.',
+      'Admin đã tiếp nhận và đang kiểm tra.',
     );
     expect(adminResolvedComplaint.adminReply).toBe(
       'Đã phối hợp cùng BTC hoàn 100% giá trị vé.',
@@ -426,7 +537,7 @@ describe('Complaints 3-party workflow (e2e)', () => {
       .expect(400);
 
     const adminListRes = await request(app.getHttpServer())
-      .get('/admin/complaints?status=RESOLVED')
+      .get('/admin/complaints')
       .set('Authorization', `Bearer ${adminToken}`)
       .expect(200);
     const adminListBody = adminListRes.body as {
@@ -438,6 +549,7 @@ describe('Complaints 3-party workflow (e2e)', () => {
       };
       data: Array<{
         id: number;
+        target: ComplaintTarget;
         status: ComplaintStatus;
         adminReply: string | null;
         complainer?: { email?: string };
@@ -446,9 +558,13 @@ describe('Complaints 3-party workflow (e2e)', () => {
     };
     expect(adminListBody.summary.totalComplaints).toBeGreaterThanOrEqual(1);
     expect(adminListBody.summary.resolvedCount).toBeGreaterThanOrEqual(1);
+    expect(
+      adminListBody.data.some((item) => item.id === orgComplaint.id),
+    ).toBe(false);
     const foundAdmin = adminListBody.data.find(
       (item) => item.id === createdComplaint.id,
     );
+    expect(foundAdmin?.target).toBe(ComplaintTarget.ADMIN);
     expect(foundAdmin?.status).toBe(ComplaintStatus.RESOLVED);
     expect(foundAdmin?.adminReply).toBe(
       'Đã phối hợp cùng BTC hoàn 100% giá trị vé.',
@@ -456,36 +572,26 @@ describe('Complaints 3-party workflow (e2e)', () => {
     expect(foundAdmin?.complainer?.email).toBe('customer1@gmail.com');
     expect(foundAdmin?.handler?.fullName).toBeDefined();
 
-    const orgResolvedRes = await request(app.getHttpServer())
-      .get(
-        '/organizer/complaints?page=1&perPage=10&categoryId=2&handlingStatus=resolved',
-      )
-      .set('Authorization', `Bearer ${org2Token}`)
-      .expect(200);
-    const foundOrgResolved = (
-      orgResolvedRes.body as TestOrganizerResponse
-    ).data.find((item) => item.id === createdComplaint.id);
-    expect(foundOrgResolved?.adminReply).toBe(
-      'Đã phối hợp cùng BTC hoàn 100% giá trị vé.',
-    );
-
     const cusResolvedRes = await request(app.getHttpServer())
       .get('/complaints/my/events/2')
       .set('Authorization', `Bearer ${customer1Token}`)
       .expect(200);
     const cusResolvedItem = cusResolvedRes.body as TestCustomerEventItem;
-    expect(cusResolvedItem.complaint?.status).toBe(ComplaintStatus.RESOLVED);
-    expect(cusResolvedItem.complaint?.adminReply).toBe(
+    expect(cusResolvedItem.adminComplaint?.status).toBe(
+      ComplaintStatus.RESOLVED,
+    );
+    expect(cusResolvedItem.adminComplaint?.adminReply).toBe(
       'Đã phối hợp cùng BTC hoàn 100% giá trị vé.',
     );
-    expect(cusResolvedItem.complaint?.isLocked).toBe(true);
+    expect(cusResolvedItem.adminComplaint?.isLocked).toBe(true);
 
-    // 13. Admin can also resolve directly from PENDING ("chốt xử lý luôn") and Customer can delete while PENDING
+    // 13. Admin direct resolve from PENDING + Customer delete while PENDING
     const tempCreateRes = await request(app.getHttpServer())
       .post('/complaints')
       .set('Authorization', `Bearer ${customer2Token}`)
       .send({
         eventId: 2,
+        target: ComplaintTarget.ADMIN,
         title: 'E2E Test chốt trực tiếp / xóa khi PENDING',
         content: 'Nội dung kiểm tra luồng chốt thẳng hoặc xóa đơn khiếu nại.',
         selectedTierIds: [4],
@@ -515,6 +621,7 @@ describe('Complaints 3-party workflow (e2e)', () => {
       .set('Authorization', `Bearer ${customer2Token}`)
       .send({
         eventId: 3,
+        target: ComplaintTarget.ORGANIZER,
         title: 'E2E Test xóa khi PENDING',
         content: 'Nội dung kiểm tra xóa đơn PENDING.',
         selectedTierIds: [8],
@@ -533,8 +640,11 @@ describe('Complaints 3-party workflow (e2e)', () => {
       .get('/complaints/my/events/3')
       .set('Authorization', `Bearer ${customer2Token}`)
       .expect(200);
-    expect((afterDeleteRes.body as TestCustomerEventItem).hasComplaint).toBe(
-      false,
-    );
+    expect(
+      (afterDeleteRes.body as TestCustomerEventItem).hasOrganizerComplaint,
+    ).toBe(false);
+    expect(
+      (afterDeleteRes.body as TestCustomerEventItem).hasAdminComplaint,
+    ).toBe(false);
   });
 });

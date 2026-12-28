@@ -6,10 +6,7 @@ import {
   trimToUndefined,
 } from '../../common/utils/transform.util.js';
 
-export type OrganizerComplaintHandlingFilter =
-  | 'pending'
-  | 'processing'
-  | 'resolved';
+export type OrganizerComplaintHandlingFilter = 'pending' | 'resolved';
 
 export class GetOrganizerComplaintsQueryDto extends PaginationQueryDto {
   @IsOptional()
@@ -25,8 +22,8 @@ export class GetOrganizerComplaintsQueryDto extends PaginationQueryDto {
 
   @IsOptional()
   @Transform(trimToUndefined)
-  @IsIn(['pending', 'processing', 'resolved'], {
-    message: 'handlingStatus chỉ hỗ trợ pending, processing hoặc resolved',
+  @IsIn(['pending', 'resolved'], {
+    message: 'handlingStatus chỉ hỗ trợ pending hoặc resolved',
   })
   handlingStatus?: OrganizerComplaintHandlingFilter;
 }

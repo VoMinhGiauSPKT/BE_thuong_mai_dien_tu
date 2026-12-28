@@ -30,10 +30,12 @@ import { CreateComplaintDto } from './dto/create-complaint.dto.js';
 import { GetAdminComplaintsQueryDto } from './dto/get-admin-complaints-query.dto.js';
 import { GetCustomerComplaintsQueryDto } from './dto/get-customer-complaints-query.dto.js';
 import { GetOrganizerComplaintsQueryDto } from './dto/get-organizer-complaints-query.dto.js';
+import { OrganizerReplyComplaintDto } from './dto/organizer-reply-complaint.dto.js';
 import { UpdateComplaintDto } from './dto/update-complaint.dto.js';
 import { ComplaintTicketTier } from './entities/complaint-ticket-tier.entity.js';
 import { EventComplaint } from './entities/event-complaint.entity.js';
 import { ComplaintStatus } from './enums/complaint-status.enum.js';
+import { ComplaintTarget } from './enums/complaint-target.enum.js';
 
 interface UsedEventAttendance {
   eventId: number;
@@ -337,7 +339,8 @@ export class ComplaintsService {
 
   private toCustomerComplaintEventItem(
     attendance: UsedEventAttendance,
-    complaint?: EventComplaint | null,
+    organizerComplaint?: EventComplaint | null,
+    adminComplaint?: EventComplaint | null,
   ) {
     return {
       eventId: attendance.eventId,
@@ -345,8 +348,14 @@ export class ComplaintsService {
       usedTicketsCount: attendance.usedTicketsCount,
       lastCheckedInAt: attendance.lastCheckedInAt,
       usedTiers: attendance.usedTiers,
-      hasComplaint: Boolean(complaint),
-      complaint: complaint ? serializeCustomerComplaint(complaint) : null,
+      hasOrganizerComplaint: Boolean(organizerComplaint),
+      organizerComplaint: organizerComplaint
+        ? serializeCustomerComplaint(organizerComplaint)
+        : null,
+      hasAdminComplaint: Boolean(adminComplaint),
+      adminComplaint: adminComplaint
+        ? serializeCustomerComplaint(adminComplaint)
+        : null,
     };
   }
 
@@ -413,14 +422,17 @@ export class ComplaintsService {
             .getMany()
         : [];
 
-    const complaintByEventId = new Map(
-      existingComplaints.map((item) => [item.eventId, item]),
+    const complaintByEventTarget = new Map(
+      existingComplaints.map((item) => [`${item.eventId}:${item.target}`, item]),
     );
 
     const data = pagedEvents.map((item) =>
       this.toCustomerComplaintEventItem(
         item,
-        complaintByEventId.get(item.eventId),
+        complaintByEventTarget.get(
+          `${item.eventId}:${ComplaintTarget.ORGANIZER}`,
+        ),
+        complaintByEventTarget.get(`${item.eventId}:${ComplaintTarget.ADMIN}`),
       ),
     );
 
@@ -435,32 +447,50 @@ export class ComplaintsService {
     };
   }
 
-  // Customer: lấy chi tiết 1 sự kiện hợp lệ + hạng vé USED + khiếu nại hiện tại (nếu có)
+  // Customer: lấy chi tiết 1 sự kiện hợp lệ + hạng vé USED + 2 khiếu nại theo kênh (BTC & Quản trị viên)
   async getCustomerComplaintByEvent(userId: number, eventId: number) {
     const { attendance } = await this.assertUserEligibleForEventComplaint(
       userId,
       eventId,
     );
 
-    const complaint = await this.createComplaintDetailQueryBuilder()
+    const complaints = await this.createComplaintDetailQueryBuilder()
       .where('complaint.userId = :userId', { userId })
       .andWhere('complaint.eventId = :eventId', { eventId })
-      .getOne();
+      .getMany();
 
-    return this.toCustomerComplaintEventItem(attendance, complaint);
+    const organizerComplaint =
+      complaints.find((item) => item.target === ComplaintTarget.ORGANIZER) ??
+      null;
+    const adminComplaint =
+      complaints.find((item) => item.target === ComplaintTarget.ADMIN) ?? null;
+
+    return this.toCustomerComplaintEventItem(
+      attendance,
+      organizerComplaint,
+      adminComplaint,
+    );
   }
 
-  // Customer: tạo khiếu nại mới (1 user / 1 sự kiện, tối đa 1 ảnh, lưu snapshot hạng vé)
+  private getDuplicateComplaintMessage(target: ComplaintTarget): string {
+    return target === ComplaintTarget.ORGANIZER
+      ? 'Bạn đã gửi khiếu nại tới Nhà tổ chức cho sự kiện này rồi'
+      : 'Bạn đã gửi khiếu nại tới Quản trị viên cho sự kiện này rồi';
+  }
+
+  // Customer: tạo khiếu nại mới (tối đa 1 đơn/kênh/sự kiện, tối đa 1 ảnh, lưu snapshot hạng vé)
   async createComplaint(userId: number, dto: CreateComplaintDto) {
     const { event, attendance } =
       await this.assertUserEligibleForEventComplaint(userId, dto.eventId);
 
     const existing = await this.complaintRepo.findOne({
-      where: { userId, eventId: dto.eventId },
+      where: { userId, eventId: dto.eventId, target: dto.target },
       select: { id: true },
     });
     if (existing) {
-      throw new ConflictException('Bạn đã gửi khiếu nại cho sự kiện này rồi');
+      throw new ConflictException(
+        this.getDuplicateComplaintMessage(dto.target),
+      );
     }
 
     const tierSnapshots = this.resolveSelectedTierSnapshots(
@@ -474,6 +504,7 @@ export class ComplaintsService {
           const complaintEntity = manager.create(EventComplaint, {
             userId,
             eventId: dto.eventId,
+            target: dto.target,
             title: dto.title,
             content: dto.content,
             imageUrl: dto.imageUrl ?? null,
@@ -498,7 +529,9 @@ export class ComplaintsService {
       };
     } catch (error) {
       if (isDuplicateEntryError(error)) {
-        throw new ConflictException('Bạn đã gửi khiếu nại cho sự kiện này rồi');
+        throw new ConflictException(
+          this.getDuplicateComplaintMessage(dto.target),
+        );
       }
       throw error;
     }
@@ -605,6 +638,9 @@ export class ComplaintsService {
   private async getAdminSummary(): Promise<ComplaintSummary> {
     const qb = this.complaintRepo
       .createQueryBuilder('complaint')
+      .where('complaint.target = :adminTarget', {
+        adminTarget: ComplaintTarget.ADMIN,
+      })
       .select('COUNT(complaint.id)', 'totalComplaints')
       .addSelect(
         'SUM(CASE WHEN complaint.status = :pendingStatus THEN 1 ELSE 0 END)',
@@ -619,6 +655,7 @@ export class ComplaintsService {
         'resolvedCount',
       )
       .setParameters({
+        adminTarget: ComplaintTarget.ADMIN,
         pendingStatus: ComplaintStatus.PENDING,
         processingStatus: ComplaintStatus.PROCESSING,
         resolvedStatus: ComplaintStatus.RESOLVED,
@@ -639,12 +676,8 @@ export class ComplaintsService {
     };
   }
 
-  // Organizer: xem danh sách khiếu nại thuộc sự kiện của chính mình (phân trang, lọc categoryId & trạng thái)
-  async getOrganizerComplaints(
-    organizerId: number,
-    query: GetOrganizerComplaintsQueryDto,
-  ) {
-    const qb = this.complaintRepo
+  private createOrganizerComplaintQueryBuilder(): SelectQueryBuilder<EventComplaint> {
+    return this.complaintRepo
       .createQueryBuilder('complaint')
       .innerJoin('complaint.event', 'event')
       .addSelect([
@@ -667,8 +700,19 @@ export class ComplaintsService {
       .leftJoinAndSelect(
         'complaint.complaintTicketTiers',
         'complaintTicketTiers',
-      )
-      .where('event.organizerId = :organizerId', { organizerId });
+      );
+  }
+
+  // Organizer: xem danh sách khiếu nại gửi riêng cho BTC (target = ORGANIZER, lọc categoryId & 2 trạng thái)
+  async getOrganizerComplaints(
+    organizerId: number,
+    query: GetOrganizerComplaintsQueryDto,
+  ) {
+    const qb = this.createOrganizerComplaintQueryBuilder()
+      .where('event.organizerId = :organizerId', { organizerId })
+      .andWhere('complaint.target = :organizerTarget', {
+        organizerTarget: ComplaintTarget.ORGANIZER,
+      });
 
     if (query.categoryId !== undefined) {
       qb.andWhere('event.categoryId = :categoryId', {
@@ -679,10 +723,6 @@ export class ComplaintsService {
     if (query.handlingStatus === 'resolved') {
       qb.andWhere('complaint.status = :resolvedStatus', {
         resolvedStatus: ComplaintStatus.RESOLVED,
-      });
-    } else if (query.handlingStatus === 'processing') {
-      qb.andWhere('complaint.status = :processingStatus', {
-        processingStatus: ComplaintStatus.PROCESSING,
       });
     } else if (query.handlingStatus === 'pending') {
       qb.andWhere('complaint.status = :pendingStatus', {
@@ -711,9 +751,66 @@ export class ComplaintsService {
     };
   }
 
-  // Admin: xem bảng quản lý khiếu nại toàn hệ thống (phân trang server cho DataTable)
+  // Organizer: phản hồi trực tiếp & chốt xử lý khiếu nại kênh ORGANIZER (chỉ được phản hồi 1 lần)
+  async replyOrganizerComplaint(
+    complaintId: number,
+    organizerId: number,
+    dto: OrganizerReplyComplaintDto,
+  ) {
+    const existing = await this.complaintRepo
+      .createQueryBuilder('complaint')
+      .innerJoin('complaint.event', 'event')
+      .addSelect(['event.id', 'event.organizerId'])
+      .where('complaint.id = :complaintId', { complaintId })
+      .andWhere('complaint.target = :organizerTarget', {
+        organizerTarget: ComplaintTarget.ORGANIZER,
+      })
+      .getOne();
+
+    if (!existing) {
+      throw new NotFoundException('Không tìm thấy khiếu nại');
+    }
+
+    if (existing.event?.organizerId !== organizerId) {
+      throw new ForbiddenException(
+        'Bạn không có quyền phản hồi khiếu nại của sự kiện khác',
+      );
+    }
+
+    if (existing.status === ComplaintStatus.RESOLVED) {
+      throw new BadRequestException(
+        'Khiếu nại này đã được phản hồi và chốt xử lý nên không thể chỉnh sửa',
+      );
+    }
+
+    const now = new Date();
+    existing.status = ComplaintStatus.RESOLVED;
+    existing.organizerReply = dto.reply;
+    existing.organizerRepliedAt = now;
+    existing.handledBy = organizerId;
+    existing.handledAt = now;
+
+    await this.complaintRepo.save(existing);
+
+    const reloaded = await this.createOrganizerComplaintQueryBuilder()
+      .where('complaint.id = :complaintId', { complaintId })
+      .andWhere('complaint.target = :organizerTarget', {
+        organizerTarget: ComplaintTarget.ORGANIZER,
+      })
+      .getOneOrFail();
+
+    return {
+      message: 'Đã gửi phản hồi xử lý khiếu nại thành công',
+      complaint: serializeOrganizerComplaint(reloaded),
+    };
+  }
+
+  // Admin: xem bảng quản lý khiếu nại kênh ADMIN (phân trang server cho DataTable)
   async getAdminComplaints(query: GetAdminComplaintsQueryDto) {
-    const qb = this.createComplaintDetailQueryBuilder(true);
+    const qb = this.createComplaintDetailQueryBuilder(true).where(
+      'complaint.target = :adminTarget',
+      { adminTarget: ComplaintTarget.ADMIN },
+    );
 
     if (query.status?.length) {
       qb.andWhere('complaint.status IN (:...statuses)', {
@@ -756,10 +853,13 @@ export class ComplaintsService {
     };
   }
 
-  // Admin: xem chi tiết 1 khiếu nại (đầy đủ thông tin khách hàng, sự kiện & BTC)
+  // Admin: xem chi tiết 1 khiếu nại kênh ADMIN (đầy đủ thông tin khách hàng, sự kiện & BTC)
   async getAdminComplaintById(complaintId: number) {
     const complaint = await this.createComplaintDetailQueryBuilder(true)
       .where('complaint.id = :complaintId', { complaintId })
+      .andWhere('complaint.target = :adminTarget', {
+        adminTarget: ComplaintTarget.ADMIN,
+      })
       .getOne();
 
     if (!complaint) {
@@ -769,14 +869,14 @@ export class ComplaintsService {
     return serializeAdminComplaint(complaint);
   }
 
-  // Admin: xác nhận sẽ xử lý (PROCESSING) hoặc chốt giải quyết (RESOLVED) kèm phản hồi
+  // Admin: xác nhận sẽ xử lý (PROCESSING) hoặc chốt giải quyết (RESOLVED) kèm phản hồi trên kênh ADMIN
   async handleComplaint(
     complaintId: number,
     adminId: number,
     dto: AdminHandleComplaintDto,
   ) {
     const existing = await this.complaintRepo.findOne({
-      where: { id: complaintId },
+      where: { id: complaintId, target: ComplaintTarget.ADMIN },
     });
     if (!existing) {
       throw new NotFoundException('Không tìm thấy khiếu nại');

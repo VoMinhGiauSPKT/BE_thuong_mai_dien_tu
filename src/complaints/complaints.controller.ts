@@ -28,6 +28,7 @@ import { CreateComplaintDto } from './dto/create-complaint.dto.js';
 import { GetAdminComplaintsQueryDto } from './dto/get-admin-complaints-query.dto.js';
 import { GetCustomerComplaintsQueryDto } from './dto/get-customer-complaints-query.dto.js';
 import { GetOrganizerComplaintsQueryDto } from './dto/get-organizer-complaints-query.dto.js';
+import { OrganizerReplyComplaintDto } from './dto/organizer-reply-complaint.dto.js';
 import { UpdateComplaintDto } from './dto/update-complaint.dto.js';
 
 @Controller('complaints')
@@ -108,6 +109,19 @@ export class OrganizerComplaintsController {
     return this.complaintsService.getOrganizerComplaints(
       currentUser.sub,
       query,
+    );
+  }
+
+  @Patch(':id/reply')
+  replyOrganizerComplaint(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() currentUser: JwtPayload,
+    @Body() dto: OrganizerReplyComplaintDto,
+  ) {
+    return this.complaintsService.replyOrganizerComplaint(
+      id,
+      currentUser.sub,
+      dto,
     );
   }
 }
