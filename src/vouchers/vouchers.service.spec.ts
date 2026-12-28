@@ -8,6 +8,7 @@ import {
   calculateEstimatedMaxBudget,
   calculateIntegerFeeBreakdown,
   calculateOrderVoucherPricing,
+  generateVoucherCodeStrings,
   resolveOrganizerVoucherStatusOnCreate,
   resolveOrganizerVoucherStatusOnUpdate,
 } from './vouchers.pricing.js';
@@ -137,5 +138,16 @@ describe('Vouchers pricing & accounting rules', () => {
         currentStatus: VoucherStatus.ACTIVE,
       }),
     ).toBe(VoucherStatus.ACTIVE);
+  });
+
+  it('keeps exact code when count is 1 and generates N unique prefixed codes for batch', () => {
+    expect(generateVoucherCodeStrings('dgt50k', 1)).toEqual(['DGT50K']);
+
+    const batch = generateVoucherCodeStrings('early20', 25);
+    expect(batch).toHaveLength(25);
+    expect(new Set(batch).size).toBe(25);
+    for (const code of batch) {
+      expect(code).toMatch(/^EARLY20-[A-Z2-9]{6}$/);
+    }
   });
 });

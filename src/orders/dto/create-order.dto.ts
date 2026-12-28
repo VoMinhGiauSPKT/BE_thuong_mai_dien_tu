@@ -50,6 +50,12 @@ export class CreateOrderDto {
   @IsOptional()
   @Transform(trimToUndefined)
   @IsString({ message: 'voucherCode phải là chuỗi' })
-  @MaxLength(50, { message: 'Mã giảm giá tối đa 50 ký tự' })
+  @MaxLength(64, { message: 'Mã giảm giá tối đa 64 ký tự' })
   voucherCode?: string;
+
+  @IsOptional()
+  @Transform(parseOptionalNumber)
+  @IsInt({ message: 'voucherId phải là số nguyên' })
+  @Min(1, { message: 'voucherId không hợp lệ' })
+  voucherId?: number;
 }

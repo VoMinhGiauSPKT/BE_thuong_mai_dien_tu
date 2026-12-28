@@ -34,6 +34,10 @@ const AppDataSource = new DataSource({
     ComplaintTicketTier,
   ],
   migrations: DB_MIGRATIONS,
+  ssl:
+    process.env.DB_SSL === 'true'
+      ? { minVersion: 'TLSv1.2', rejectUnauthorized: true }
+      : undefined,
   extra: {
     allowPublicKeyRetrieval: true,
   },

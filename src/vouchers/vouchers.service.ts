@@ -24,23 +24,29 @@ import {
 } from './dto/create-voucher.dto.js';
 import { GetVouchersQueryDto } from './dto/get-vouchers-query.dto.js';
 import { LockVoucherDto } from './dto/lock-voucher.dto.js';
-import { PreviewVoucherDto } from './dto/preview-voucher.dto.js';
+import {
+  GetVoucherCodesQueryDto,
+  PreviewVoucherDto,
+} from './dto/preview-voucher.dto.js';
 import { UpdateVoucherDto } from './dto/update-voucher.dto.js';
-import { VoucherUsage } from './entities/voucher-usage.entity.js';
+import { VoucherCode } from './entities/voucher-code.entity.js';
 import { Voucher } from './entities/voucher.entity.js';
+import { VoucherCodeStatus } from './enums/voucher-code-status.enum.js';
 import { VoucherDiscountType } from './enums/voucher-discount-type.enum.js';
 import { VoucherIssuerType } from './enums/voucher-issuer-type.enum.js';
 import { VoucherStatus } from './enums/voucher-status.enum.js';
-import { VoucherUsageStatus } from './enums/voucher-usage-status.enum.js';
 import { VoucherVisibility } from './enums/voucher-visibility.enum.js';
 import {
+  MAX_CODES_PER_VOUCHER,
   MAX_ORGANIZER_DISCOUNT_PERCENT,
   MAX_PLATFORM_DISCOUNT_PERCENT,
+  VOUCHER_CODE_SORT_COLUMNS,
   VOUCHER_SORT_COLUMNS,
 } from './vouchers.constants.js';
 import {
   calculateEstimatedMaxBudget,
   calculateOrderVoucherPricing,
+  generateVoucherCodeStrings,
   normalizeVoucherCode,
   resolveOrganizerVoucherStatusOnCreate,
   resolveOrganizerVoucherStatusOnUpdate,
@@ -49,6 +55,7 @@ import {
 
 export interface ReservedOrderVoucherResult {
   voucher: Voucher;
+  voucherCodeEntity: VoucherCode;
   pricing: VoucherPricingResult;
 }
 
@@ -57,8 +64,8 @@ export class VouchersService {
   constructor(
     @InjectRepository(Voucher)
     private readonly voucherRepo: Repository<Voucher>,
-    @InjectRepository(VoucherUsage)
-    private readonly usageRepo: Repository<VoucherUsage>,
+    @InjectRepository(VoucherCode)
+    private readonly voucherCodeRepo: Repository<VoucherCode>,
     @InjectRepository(Event)
     private readonly eventRepo: Repository<Event>,
     @InjectRepository(Category)
@@ -255,9 +262,105 @@ export class VouchersService {
     return { maxDiscountAmount: null };
   }
 
+  private async insertGeneratedCodes(
+    manager: EntityManager,
+    voucher: Voucher,
+    count: number,
+    forceSuffix = false,
+  ): Promise<void> {
+    if (count <= 0) return;
+
+    const existingRows = await manager.find(VoucherCode, {
+      where: { voucherId: voucher.id },
+      select: { code: true },
+    });
+    const existingSet = new Set(existingRows.map((row) => row.code));
+    const codes = generateVoucherCodeStrings(voucher.code, count, {
+      forceSuffix,
+      existingCodes: existingSet,
+    });
+
+    if (codes.length < count) {
+      throw new ConflictException(
+        'Không thể sinh đủ mã voucher duy nhất, vui lòng thử tiền tố khác',
+      );
+    }
+
+    const entities = codes.map((code) =>
+      manager.create(VoucherCode, {
+        voucherId: voucher.id,
+        code,
+        status: VoucherCodeStatus.AVAILABLE,
+        orderId: null,
+        userId: null,
+        issuerType: voucher.issuerType,
+        discountAmount: 0,
+        reservedAt: null,
+        usedAt: null,
+      }),
+    );
+
+    const chunkSize = 200;
+    for (let i = 0; i < entities.length; i += chunkSize) {
+      await manager.save(VoucherCode, entities.slice(i, i + chunkSize));
+    }
+  }
+
+  private async syncVoucherCodesOnUpdate(
+    manager: EntityManager,
+    voucher: Voucher,
+    previousCodePrefix: string,
+    previousLimit: number,
+  ): Promise<void> {
+    const codePrefixChanged = voucher.code !== previousCodePrefix;
+
+    // Nếu chưa có lượt dùng nào và đổi tiền tố mã -> sinh lại sạch toàn bộ lô mã mới
+    if (codePrefixChanged && voucher.usedCount === 0) {
+      await manager.delete(VoucherCode, {
+        voucherId: voucher.id,
+        status: VoucherCodeStatus.AVAILABLE,
+      });
+      await this.insertGeneratedCodes(manager, voucher, voucher.usageLimit);
+      return;
+    }
+
+    if (voucher.usageLimit > previousLimit) {
+      const delta = voucher.usageLimit - previousLimit;
+      await this.insertGeneratedCodes(manager, voucher, delta, true);
+      return;
+    }
+
+    if (voucher.usageLimit < previousLimit) {
+      const toRemove = previousLimit - voucher.usageLimit;
+      const removable = await manager.find(VoucherCode, {
+        where: {
+          voucherId: voucher.id,
+          status: VoucherCodeStatus.AVAILABLE,
+        },
+        select: { id: true },
+        order: { id: 'DESC' },
+        take: toRemove,
+      });
+
+      if (removable.length < toRemove) {
+        throw new BadRequestException(
+          `Không thể giảm số lượng mã xuống dưới số mã đang giữ/đã dùng (${voucher.usedCount})`,
+        );
+      }
+
+      if (removable.length > 0) {
+        await manager.delete(
+          VoucherCode,
+          removable.map((item) => item.id),
+        );
+      }
+    }
+  }
+
   private formatVoucher(
     voucher: Voucher,
     stats?: { paidUsageCount: number; totalDiscountGranted: number },
+    extra?: { usedByCurrentUser?: boolean },
   ) {
     const now = Date.now();
     return Object.assign(voucher, {
@@ -274,6 +377,9 @@ export class VouchersService {
       isUpcoming: new Date(voucher.startAt).getTime() > now,
       paidUsageCount: stats?.paidUsageCount ?? 0,
       totalDiscountGranted: stats?.totalDiscountGranted ?? 0,
+      ...(extra?.usedByCurrentUser !== undefined
+        ? { usedByCurrentUser: extra.usedByCurrentUser }
+        : {}),
     });
   }
 
@@ -282,14 +388,14 @@ export class VouchersService {
   ): Promise<Map<number, { paidUsageCount: number; totalDiscountGranted: number }>> {
     if (voucherIds.length === 0) return new Map();
 
-    const rows = await this.usageRepo
-      .createQueryBuilder('usage')
-      .select('usage.voucherId', 'voucherId')
-      .addSelect('COUNT(usage.id)', 'paidUsageCount')
-      .addSelect('COALESCE(SUM(usage.discountAmount), 0)', 'totalDiscountGranted')
-      .where('usage.voucherId IN (:...voucherIds)', { voucherIds })
-      .andWhere('usage.status = :used', { used: VoucherUsageStatus.USED })
-      .groupBy('usage.voucherId')
+    const rows = await this.voucherCodeRepo
+      .createQueryBuilder('vc')
+      .select('vc.voucherId', 'voucherId')
+      .addSelect('COUNT(vc.id)', 'paidUsageCount')
+      .addSelect('COALESCE(SUM(vc.discountAmount), 0)', 'totalDiscountGranted')
+      .where('vc.voucherId IN (:...voucherIds)', { voucherIds })
+      .andWhere('vc.status = :used', { used: VoucherCodeStatus.USED })
+      .groupBy('vc.voucherId')
       .getRawMany<{
         voucherId: string;
         paidUsageCount: string;
@@ -356,11 +462,14 @@ export class VouchersService {
   private assertVoucherActiveAndInWindow(
     voucher: Voucher,
     userId?: number,
+    codeLabel?: string,
   ): void {
+    const targetCode = codeLabel ?? voucher.code;
+
     if (voucher.status === VoucherStatus.LOCKED_BY_ADMIN) {
       this.logVoucherAbuse(
-        `Người dùng thử áp mã đã bị Admin khóa: ${voucher.code}`,
-        voucher.code,
+        `Người dùng thử áp mã đã bị Admin khóa: ${targetCode}`,
+        targetCode,
         userId,
         SecurityLogSeverity.WARNING,
       );
@@ -386,9 +495,37 @@ export class VouchersService {
     if (now > new Date(voucher.endAt).getTime()) {
       throw new BadRequestException('Mã giảm giá đã hết hạn sử dụng');
     }
-    if (voucher.usedCount >= voucher.usageLimit) {
-      throw new BadRequestException('Mã giảm giá đã hết lượt sử dụng');
+  }
+
+  private async queryVoucherCodes(
+    voucherId: number,
+    query: GetVoucherCodesQueryDto,
+  ) {
+    const qb = this.voucherCodeRepo
+      .createQueryBuilder('vc')
+      .leftJoin('vc.user', 'user')
+      .addSelect(['user.id', 'user.fullName', 'user.email'])
+      .leftJoin('vc.order', 'order')
+      .addSelect(['order.id', 'order.orderCode', 'order.status'])
+      .where('vc.voucherId = :voucherId', { voucherId });
+
+    if (query.status) {
+      qb.andWhere('vc.status = :status', { status: query.status });
     }
+    if (query.search) {
+      qb.andWhere(
+        '(vc.code LIKE :pattern OR user.email LIKE :pattern OR order.orderCode LIKE :pattern)',
+        { pattern: toLikePattern(query.search) },
+      );
+    }
+
+    return paginateQuery(
+      qb,
+      query,
+      VOUCHER_CODE_SORT_COLUMNS,
+      'vc.id',
+      'ASC',
+    );
   }
 
   // ==================== ORGANIZER APIs ====================
@@ -459,44 +596,51 @@ export class VouchersService {
 
     const visibility = dto.visibility ?? VoucherVisibility.PUBLIC;
     const initialStatus = resolveOrganizerVoucherStatusOnCreate(visibility);
-
-    const voucher = this.voucherRepo.create({
-      code: normalizeVoucherCode(dto.code),
-      name: dto.name,
-      issuerType: VoucherIssuerType.ORGANIZER,
-      organizerId,
-      eventId,
-      categoryId: null,
-      discountType: dto.discountType,
-      discountValue: Math.round(dto.discountValue),
-      maxDiscountAmount,
-      minOrderAmount: Math.round(dto.minOrderAmount ?? 0),
-      usageLimit: dto.usageLimit,
-      usedCount: 0,
-      perUserLimit: dto.perUserLimit ?? 1,
-      visibility,
-      status: initialStatus,
-      rejectionReason: null,
-      pauseReason: null,
-      pausedById: null,
-      startAt: dto.startAt,
-      endAt: dto.endAt,
-      createdById: organizerId,
-    });
+    const normalizedPrefix = normalizeVoucherCode(dto.code);
 
     try {
-      const saved = await this.voucherRepo.save(voucher);
+      const saved = await this.voucherRepo.manager.transaction(
+        async (manager) => {
+          const voucher = manager.create(Voucher, {
+            code: normalizedPrefix,
+            name: dto.name,
+            issuerType: VoucherIssuerType.ORGANIZER,
+            organizerId,
+            eventId,
+            categoryId: null,
+            discountType: dto.discountType,
+            discountValue: Math.round(dto.discountValue),
+            maxDiscountAmount,
+            minOrderAmount: Math.round(dto.minOrderAmount ?? 0),
+            usageLimit: Math.min(dto.usageLimit, MAX_CODES_PER_VOUCHER),
+            usedCount: 0,
+            perUserLimit: 1,
+            visibility,
+            status: initialStatus,
+            rejectionReason: null,
+            pauseReason: null,
+            pausedById: null,
+            startAt: dto.startAt,
+            endAt: dto.endAt,
+            createdById: organizerId,
+          });
+          const created = await manager.save(Voucher, voucher);
+          await this.insertGeneratedCodes(manager, created, created.usageLimit);
+          return created;
+        },
+      );
+
       return {
         message:
           saved.status === VoucherStatus.PENDING_APPROVAL
-            ? 'Đã gửi voucher công khai chờ Quản trị viên phê duyệt'
-            : 'Tạo và kích hoạt voucher riêng tư thành công',
+            ? `Đã tạo ${saved.usageLimit} mã công khai và gửi chờ Quản trị viên phê duyệt`
+            : `Đã tạo và kích hoạt ${saved.usageLimit} mã riêng tư thành công`,
         voucher: this.formatVoucher(saved),
       };
     } catch (error) {
       if (isDuplicateEntryError(error)) {
         throw new ConflictException(
-          `Mã voucher "${voucher.code}" đã tồn tại trên hệ thống`,
+          `Mã / tiền tố "${normalizedPrefix}" đã tồn tại trên hệ thống`,
         );
       }
       throw error;
@@ -518,6 +662,26 @@ export class VouchersService {
 
     const statsMap = await this.loadUsageStatsMap([voucher.id]);
     return this.formatVoucher(voucher, statsMap.get(voucher.id));
+  }
+
+  async getOrganizerVoucherCodes(
+    organizerId: number,
+    voucherId: number,
+    query: GetVoucherCodesQueryDto,
+  ) {
+    const voucher = await this.voucherRepo.findOne({
+      where: {
+        id: voucherId,
+        issuerType: VoucherIssuerType.ORGANIZER,
+        organizerId,
+      },
+      select: { id: true },
+    });
+    if (!voucher) {
+      throw new NotFoundException('Không tìm thấy voucher của bạn');
+    }
+
+    return this.queryVoucherCodes(voucherId, query);
   }
 
   async getOrganizerVouchers(organizerId: number, query: GetVouchersQueryDto) {
@@ -605,12 +769,12 @@ export class VouchersService {
 
       if (immutableChanged) {
         throw new BadRequestException(
-          'Voucher đã có lượt sử dụng — chỉ được chỉnh sửa tên, chế độ hiển thị, tăng giới hạn lượt hoặc gia hạn thời gian',
+          'Voucher đã có mã được sử dụng — chỉ được sửa tên, hiển thị, số lượng mã hoặc thời gian',
         );
       }
       if (dto.usageLimit !== undefined && dto.usageLimit < voucher.usedCount) {
         throw new BadRequestException(
-          `Giới hạn lượt sử dụng mới không được nhỏ hơn số lượt đã dùng (${voucher.usedCount})`,
+          `Số lượng mã mới không được nhỏ hơn số mã đang giữ/đã dùng (${voucher.usedCount})`,
         );
       }
     }
@@ -641,6 +805,8 @@ export class VouchersService {
       },
     );
 
+    const previousCodePrefix = voucher.code;
+    const previousLimit = voucher.usageLimit;
     const previousVisibility = voucher.visibility;
     const nextVisibility = dto.visibility ?? voucher.visibility;
     const nextStatus = resolveOrganizerVoucherStatusOnUpdate({
@@ -658,8 +824,10 @@ export class VouchersService {
     if (dto.minOrderAmount !== undefined) {
       voucher.minOrderAmount = Math.round(dto.minOrderAmount);
     }
-    if (dto.usageLimit !== undefined) voucher.usageLimit = dto.usageLimit;
-    if (dto.perUserLimit !== undefined) voucher.perUserLimit = dto.perUserLimit;
+    if (dto.usageLimit !== undefined) {
+      voucher.usageLimit = Math.min(dto.usageLimit, MAX_CODES_PER_VOUCHER);
+    }
+    voucher.perUserLimit = 1;
     voucher.visibility = nextVisibility;
     voucher.status = nextStatus;
     if (nextStatus === VoucherStatus.PENDING_APPROVAL) {
@@ -669,7 +837,18 @@ export class VouchersService {
     voucher.endAt = nextEndAt;
 
     try {
-      const saved = await this.voucherRepo.save(voucher);
+      const saved = await this.voucherRepo.manager.transaction(
+        async (manager) => {
+          const updated = await manager.save(Voucher, voucher);
+          await this.syncVoucherCodesOnUpdate(
+            manager,
+            updated,
+            previousCodePrefix,
+            previousLimit,
+          );
+          return updated;
+        },
+      );
       return {
         message:
           saved.status === VoucherStatus.PENDING_APPROVAL
@@ -680,7 +859,7 @@ export class VouchersService {
     } catch (error) {
       if (isDuplicateEntryError(error)) {
         throw new ConflictException(
-          `Mã voucher "${voucher.code}" đã tồn tại trên hệ thống`,
+          `Mã / tiền tố "${voucher.code}" đã tồn tại trên hệ thống`,
         );
       }
       throw error;
@@ -742,39 +921,48 @@ export class VouchersService {
       endAt: dto.endAt,
     });
 
-    const voucher = this.voucherRepo.create({
-      code: normalizeVoucherCode(dto.code),
-      name: dto.name,
-      issuerType: VoucherIssuerType.PLATFORM,
-      organizerId: null,
-      eventId,
-      categoryId,
-      discountType: dto.discountType,
-      discountValue: Math.round(dto.discountValue),
-      maxDiscountAmount,
-      minOrderAmount: Math.round(dto.minOrderAmount ?? 0),
-      usageLimit: dto.usageLimit,
-      usedCount: 0,
-      perUserLimit: dto.perUserLimit ?? 1,
-      visibility: dto.visibility ?? VoucherVisibility.PUBLIC,
-      status: VoucherStatus.ACTIVE,
-      pauseReason: null,
-      pausedById: null,
-      startAt: dto.startAt,
-      endAt: dto.endAt,
-      createdById: adminId,
-    });
+    const normalizedPrefix = normalizeVoucherCode(dto.code);
 
     try {
-      const saved = await this.voucherRepo.save(voucher);
+      const saved = await this.voucherRepo.manager.transaction(
+        async (manager) => {
+          const voucher = manager.create(Voucher, {
+            code: normalizedPrefix,
+            name: dto.name,
+            issuerType: VoucherIssuerType.PLATFORM,
+            organizerId: null,
+            eventId,
+            categoryId,
+            discountType: dto.discountType,
+            discountValue: Math.round(dto.discountValue),
+            maxDiscountAmount,
+            minOrderAmount: Math.round(dto.minOrderAmount ?? 0),
+            usageLimit: Math.min(dto.usageLimit, MAX_CODES_PER_VOUCHER),
+            usedCount: 0,
+            perUserLimit: 1,
+            visibility: dto.visibility ?? VoucherVisibility.PUBLIC,
+            status: VoucherStatus.ACTIVE,
+            rejectionReason: null,
+            pauseReason: null,
+            pausedById: null,
+            startAt: dto.startAt,
+            endAt: dto.endAt,
+            createdById: adminId,
+          });
+          const created = await manager.save(Voucher, voucher);
+          await this.insertGeneratedCodes(manager, created, created.usageLimit);
+          return created;
+        },
+      );
+
       return {
-        message: 'Tạo voucher Sàn thành công',
+        message: `Tạo thành công ${saved.usageLimit} mã voucher Sàn`,
         voucher: this.formatVoucher(saved),
       };
     } catch (error) {
       if (isDuplicateEntryError(error)) {
         throw new ConflictException(
-          `Mã voucher "${voucher.code}" đã tồn tại trên hệ thống`,
+          `Mã / tiền tố "${normalizedPrefix}" đã tồn tại trên hệ thống`,
         );
       }
       throw error;
@@ -792,6 +980,21 @@ export class VouchersService {
 
     const statsMap = await this.loadUsageStatsMap([voucher.id]);
     return this.formatVoucher(voucher, statsMap.get(voucher.id));
+  }
+
+  async getAdminVoucherCodes(
+    voucherId: number,
+    query: GetVoucherCodesQueryDto,
+  ) {
+    const voucher = await this.voucherRepo.findOne({
+      where: { id: voucherId },
+      select: { id: true },
+    });
+    if (!voucher) {
+      throw new NotFoundException('Không tìm thấy voucher');
+    }
+
+    return this.queryVoucherCodes(voucherId, query);
   }
 
   async getAdminVouchers(query: GetVouchersQueryDto) {
@@ -867,12 +1070,12 @@ export class VouchersService {
 
       if (immutableChanged) {
         throw new BadRequestException(
-          'Voucher đã có lượt sử dụng — chỉ được chỉnh sửa tên, chế độ hiển thị, tăng giới hạn lượt hoặc gia hạn thời gian',
+          'Voucher đã có mã được sử dụng — chỉ được sửa tên, hiển thị, số lượng mã hoặc thời gian',
         );
       }
       if (dto.usageLimit !== undefined && dto.usageLimit < voucher.usedCount) {
         throw new BadRequestException(
-          `Giới hạn lượt sử dụng mới không được nhỏ hơn số lượt đã dùng (${voucher.usedCount})`,
+          `Số lượng mã mới không được nhỏ hơn số mã đang giữ/đã dùng (${voucher.usedCount})`,
         );
       }
     }
@@ -903,6 +1106,9 @@ export class VouchersService {
       endAt: nextEndAt,
     });
 
+    const previousCodePrefix = voucher.code;
+    const previousLimit = voucher.usageLimit;
+
     if (dto.code !== undefined) voucher.code = normalizeVoucherCode(dto.code);
     if (dto.name !== undefined) voucher.name = dto.name;
     voucher.eventId = nextEventId;
@@ -913,14 +1119,27 @@ export class VouchersService {
     if (dto.minOrderAmount !== undefined) {
       voucher.minOrderAmount = Math.round(dto.minOrderAmount);
     }
-    if (dto.usageLimit !== undefined) voucher.usageLimit = dto.usageLimit;
-    if (dto.perUserLimit !== undefined) voucher.perUserLimit = dto.perUserLimit;
+    if (dto.usageLimit !== undefined) {
+      voucher.usageLimit = Math.min(dto.usageLimit, MAX_CODES_PER_VOUCHER);
+    }
+    voucher.perUserLimit = 1;
     if (dto.visibility !== undefined) voucher.visibility = dto.visibility;
     voucher.startAt = nextStartAt;
     voucher.endAt = nextEndAt;
 
     try {
-      const saved = await this.voucherRepo.save(voucher);
+      const saved = await this.voucherRepo.manager.transaction(
+        async (manager) => {
+          const updated = await manager.save(Voucher, voucher);
+          await this.syncVoucherCodesOnUpdate(
+            manager,
+            updated,
+            previousCodePrefix,
+            previousLimit,
+          );
+          return updated;
+        },
+      );
       return {
         message: 'Cập nhật voucher Sàn thành công',
         voucher: this.formatVoucher(saved),
@@ -928,7 +1147,7 @@ export class VouchersService {
     } catch (error) {
       if (isDuplicateEntryError(error)) {
         throw new ConflictException(
-          `Mã voucher "${voucher.code}" đã tồn tại trên hệ thống`,
+          `Mã / tiền tố "${voucher.code}" đã tồn tại trên hệ thống`,
         );
       }
       throw error;
@@ -1030,7 +1249,7 @@ export class VouchersService {
 
   // ==================== PUBLIC / CUSTOMER APIs ====================
 
-  async getAvailableVouchersForEvent(eventId: number) {
+  async getAvailableVouchersForEvent(eventId: number, userId?: number) {
     const event = await this.eventRepo.findOne({
       where: { id: eventId },
       select: { id: true, organizerId: true, categoryId: true, status: true },
@@ -1048,7 +1267,6 @@ export class VouchersService {
       })
       .andWhere('voucher.startAt <= :now', { now })
       .andWhere('voucher.endAt >= :now', { now })
-      .andWhere('voucher.usedCount < voucher.usageLimit')
       .andWhere(
         `(
           (voucher.issuerType = :orgType AND voucher.organizerId = :organizerId AND (voucher.eventId IS NULL OR voucher.eventId = :eventId))
@@ -1066,7 +1284,27 @@ export class VouchersService {
       .orderBy('voucher.discountValue', 'DESC')
       .getMany();
 
-    const formatted = candidates.map((item) => this.formatVoucher(item));
+    const usedVoucherIds = new Set<number>();
+    if (userId && candidates.length > 0) {
+      const userUsedRows = await this.voucherCodeRepo.find({
+        where: {
+          voucherId: In(candidates.map((c) => c.id)),
+          userId,
+          status: In([VoucherCodeStatus.RESERVED, VoucherCodeStatus.USED]),
+        },
+        select: { voucherId: true },
+      });
+      for (const row of userUsedRows) {
+        usedVoucherIds.add(row.voucherId);
+      }
+    }
+
+    const formatted = candidates.map((item) =>
+      this.formatVoucher(item, undefined, {
+        usedByCurrentUser: usedVoucherIds.has(item.id),
+      }),
+    );
+
     return {
       organizerVouchers: formatted.filter(
         (v) => v.issuerType === VoucherIssuerType.ORGANIZER,
@@ -1078,6 +1316,10 @@ export class VouchersService {
   }
 
   async previewVoucher(dto: PreviewVoucherDto, userId?: number) {
+    if (!dto.voucherCode && !dto.voucherId) {
+      throw new BadRequestException('Vui lòng chọn hoặc nhập mã giảm giá');
+    }
+
     const event = await this.eventRepo.findOne({
       where: { id: dto.eventId },
       select: { id: true, organizerId: true, categoryId: true, status: true },
@@ -1086,34 +1328,78 @@ export class VouchersService {
       throw new NotFoundException('Không tìm thấy sự kiện');
     }
 
-    const normalizedCode = normalizeVoucherCode(dto.voucherCode);
-    const voucher = await this.voucherRepo.findOne({
-      where: { code: normalizedCode },
-    });
-    if (!voucher) {
-      this.logVoucherAbuse(
-        `Người dùng nhập mã voucher không tồn tại: ${normalizedCode}`,
-        normalizedCode,
-        userId,
-        SecurityLogSeverity.INFO,
-      );
-      throw new NotFoundException(`Mã giảm giá "${normalizedCode}" không tồn tại`);
+    let voucher: Voucher | null = null;
+    let displayCode = '';
+
+    if (dto.voucherCode) {
+      const normalizedCode = normalizeVoucherCode(dto.voucherCode);
+      const codeEntity = await this.voucherCodeRepo.findOne({
+        where: { code: normalizedCode },
+        relations: { voucher: true },
+      });
+
+      if (!codeEntity || !codeEntity.voucher) {
+        this.logVoucherAbuse(
+          `Người dùng nhập mã voucher không tồn tại: ${normalizedCode}`,
+          normalizedCode,
+          userId,
+          SecurityLogSeverity.INFO,
+        );
+        throw new NotFoundException(
+          `Mã giảm giá "${normalizedCode}" không tồn tại`,
+        );
+      }
+
+      if (codeEntity.status !== VoucherCodeStatus.AVAILABLE) {
+        throw new BadRequestException(
+          `Mã giảm giá "${normalizedCode}" đã được sử dụng`,
+        );
+      }
+
+      voucher = codeEntity.voucher;
+      displayCode = codeEntity.code;
+    } else if (dto.voucherId) {
+      voucher = await this.voucherRepo.findOne({
+        where: { id: dto.voucherId },
+      });
+      if (!voucher) {
+        throw new NotFoundException('Không tìm thấy chương trình ưu đãi');
+      }
+      if (voucher.visibility !== VoucherVisibility.PUBLIC) {
+        throw new BadRequestException(
+          'Ưu đãi riêng tư yêu cầu nhập chính xác mã giảm giá',
+        );
+      }
+      const availableCount = await this.voucherCodeRepo.count({
+        where: {
+          voucherId: voucher.id,
+          status: VoucherCodeStatus.AVAILABLE,
+        },
+      });
+      if (availableCount <= 0) {
+        throw new BadRequestException('Ưu đãi này đã hết mã khả dụng');
+      }
+      displayCode = voucher.code;
     }
 
-    this.assertVoucherActiveAndInWindow(voucher, userId);
+    if (!voucher) {
+      throw new NotFoundException('Không tìm thấy mã giảm giá');
+    }
+
+    this.assertVoucherActiveAndInWindow(voucher, userId, displayCode);
     this.assertVoucherScopeMatchesEvent(voucher, event);
 
     if (userId) {
-      const userUsedCount = await this.usageRepo.count({
+      const alreadyUsedCampaign = await this.voucherCodeRepo.count({
         where: {
           voucherId: voucher.id,
           userId,
-          status: In([VoucherUsageStatus.RESERVED, VoucherUsageStatus.USED]),
+          status: In([VoucherCodeStatus.RESERVED, VoucherCodeStatus.USED]),
         },
       });
-      if (userUsedCount >= voucher.perUserLimit) {
+      if (alreadyUsedCampaign > 0) {
         throw new BadRequestException(
-          `Bạn đã sử dụng hết giới hạn (${voucher.perUserLimit} lần) cho mã "${voucher.code}"`,
+          'Tài khoản của bạn đã sử dụng ưu đãi này rồi',
         );
       }
     }
@@ -1123,7 +1409,8 @@ export class VouchersService {
     return {
       voucher: {
         id: voucher.id,
-        code: voucher.code,
+        code: displayCode,
+        isExactCode: Boolean(dto.voucherCode),
         name: voucher.name,
         issuerType: voucher.issuerType,
         discountType: voucher.discountType,
@@ -1146,44 +1433,103 @@ export class VouchersService {
       userId: number;
       event: Pick<Event, 'id' | 'organizerId' | 'categoryId'>;
       subtotalAmount: number;
-      voucherCode: string;
+      voucherCode?: string;
+      voucherId?: number;
     },
   ): Promise<ReservedOrderVoucherResult> {
-    const normalizedCode = normalizeVoucherCode(params.voucherCode);
+    let codeEntity: VoucherCode | null = null;
+    let voucher: Voucher | null = null;
 
-    const voucher = await manager.findOne(Voucher, {
-      where: { code: normalizedCode },
-      lock: { mode: 'pessimistic_write' },
-    });
-    if (!voucher) {
-      this.logVoucherAbuse(
-        `Đặt đơn với mã voucher không tồn tại: ${normalizedCode}`,
-        normalizedCode,
-        params.userId,
-        SecurityLogSeverity.INFO,
-      );
-      throw new NotFoundException(`Mã giảm giá "${normalizedCode}" không tồn tại`);
+    if (params.voucherCode) {
+      const normalizedCode = normalizeVoucherCode(params.voucherCode);
+      codeEntity = await manager.findOne(VoucherCode, {
+        where: { code: normalizedCode },
+        lock: { mode: 'pessimistic_write' },
+      });
+
+      if (!codeEntity) {
+        this.logVoucherAbuse(
+          `Đặt đơn với mã voucher không tồn tại: ${normalizedCode}`,
+          normalizedCode,
+          params.userId,
+          SecurityLogSeverity.INFO,
+        );
+        throw new NotFoundException(
+          `Mã giảm giá "${normalizedCode}" không tồn tại`,
+        );
+      }
+
+      if (codeEntity.status !== VoucherCodeStatus.AVAILABLE) {
+        this.logVoucherAbuse(
+          `User #${params.userId} thử dùng lại mã đã có người sử dụng: ${normalizedCode}`,
+          normalizedCode,
+          params.userId,
+          SecurityLogSeverity.WARNING,
+        );
+        throw new BadRequestException(
+          `Mã giảm giá "${normalizedCode}" đã được sử dụng`,
+        );
+      }
+
+      voucher = await manager.findOne(Voucher, {
+        where: { id: codeEntity.voucherId },
+        lock: { mode: 'pessimistic_write' },
+      });
+    } else if (params.voucherId) {
+      voucher = await manager.findOne(Voucher, {
+        where: { id: params.voucherId },
+        lock: { mode: 'pessimistic_write' },
+      });
+
+      if (!voucher) {
+        throw new NotFoundException('Không tìm thấy chương trình ưu đãi');
+      }
+      if (voucher.visibility !== VoucherVisibility.PUBLIC) {
+        throw new BadRequestException(
+          'Ưu đãi riêng tư yêu cầu nhập chính xác mã giảm giá',
+        );
+      }
+
+      // MySQL 8: SKIP LOCKED để nhiều khách đồng thời rút mã khác nhau mà không nghẽn/deadlock
+      codeEntity = await manager
+        .createQueryBuilder(VoucherCode, 'vc')
+        .setLock('pessimistic_write')
+        .setOnLocked('skip_locked')
+        .where('vc.voucherId = :voucherId', { voucherId: voucher.id })
+        .andWhere('vc.status = :available', {
+          available: VoucherCodeStatus.AVAILABLE,
+        })
+        .orderBy('vc.id', 'ASC')
+        .getOne();
+
+      if (!codeEntity) {
+        throw new BadRequestException('Ưu đãi này đã hết mã khả dụng');
+      }
     }
 
-    this.assertVoucherActiveAndInWindow(voucher, params.userId);
+    if (!voucher || !codeEntity) {
+      throw new BadRequestException('Không thể áp dụng mã giảm giá');
+    }
+
+    this.assertVoucherActiveAndInWindow(voucher, params.userId, codeEntity.code);
     this.assertVoucherScopeMatchesEvent(voucher, params.event);
 
-    const userUsedCount = await manager.count(VoucherUsage, {
+    const alreadyUsedCampaign = await manager.count(VoucherCode, {
       where: {
         voucherId: voucher.id,
         userId: params.userId,
-        status: In([VoucherUsageStatus.RESERVED, VoucherUsageStatus.USED]),
+        status: In([VoucherCodeStatus.RESERVED, VoucherCodeStatus.USED]),
       },
     });
-    if (userUsedCount >= voucher.perUserLimit) {
+    if (alreadyUsedCampaign > 0) {
       this.logVoucherAbuse(
-        `User #${params.userId} vượt giới hạn dùng mã ${voucher.code} (${userUsedCount}/${voucher.perUserLimit})`,
-        voucher.code,
+        `User #${params.userId} thử áp lại ưu đãi đã sử dụng (${voucher.code})`,
+        codeEntity.code,
         params.userId,
         SecurityLogSeverity.WARNING,
       );
       throw new BadRequestException(
-        `Bạn đã dùng hết giới hạn (${voucher.perUserLimit} lần) cho mã "${voucher.code}"`,
+        'Tài khoản của bạn đã sử dụng ưu đãi này rồi',
       );
     }
 
@@ -1192,30 +1538,30 @@ export class VouchersService {
     voucher.usedCount += 1;
     await manager.save(Voucher, voucher);
 
-    return { voucher, pricing };
+    return { voucher, voucherCodeEntity: codeEntity, pricing };
   }
 
-  async createVoucherUsageRecord(
+  async bindVoucherCodeToOrder(
     manager: EntityManager,
     params: {
-      voucher: Voucher;
+      voucherCodeEntity: VoucherCode;
       orderId: number;
       userId: number;
       discountAmount: number;
       immediatePaid: boolean;
     },
   ): Promise<void> {
-    const usage = manager.create(VoucherUsage, {
-      voucherId: params.voucher.id,
-      orderId: params.orderId,
-      userId: params.userId,
-      issuerType: params.voucher.issuerType,
-      discountAmount: params.discountAmount,
-      status: params.immediatePaid
-        ? VoucherUsageStatus.USED
-        : VoucherUsageStatus.RESERVED,
-    });
-    await manager.save(VoucherUsage, usage);
+    const now = new Date();
+    const target = params.voucherCodeEntity;
+    target.orderId = params.orderId;
+    target.userId = params.userId;
+    target.discountAmount = params.discountAmount;
+    target.reservedAt = now;
+    target.usedAt = params.immediatePaid ? now : null;
+    target.status = params.immediatePaid
+      ? VoucherCodeStatus.USED
+      : VoucherCodeStatus.RESERVED;
+    await manager.save(VoucherCode, target);
   }
 
   async confirmOrderVoucher(
@@ -1224,10 +1570,13 @@ export class VouchersService {
   ): Promise<void> {
     await manager
       .createQueryBuilder()
-      .update(VoucherUsage)
-      .set({ status: VoucherUsageStatus.USED })
+      .update(VoucherCode)
+      .set({
+        status: VoucherCodeStatus.USED,
+        usedAt: new Date(),
+      })
       .where('orderId = :orderId', { orderId })
-      .andWhere('status = :reserved', { reserved: VoucherUsageStatus.RESERVED })
+      .andWhere('status = :reserved', { reserved: VoucherCodeStatus.RESERVED })
       .execute();
   }
 
@@ -1235,27 +1584,32 @@ export class VouchersService {
     manager: EntityManager,
     orderId: number,
   ): Promise<void> {
-    const usage = await manager.findOne(VoucherUsage, {
-      where: { orderId, status: VoucherUsageStatus.RESERVED },
+    const codeEntity = await manager.findOne(VoucherCode, {
+      where: { orderId, status: VoucherCodeStatus.RESERVED },
       select: { id: true, voucherId: true },
     });
-    if (!usage) return;
+    if (!codeEntity) return;
 
     const releaseResult = await manager
       .createQueryBuilder()
-      .update(VoucherUsage)
-      .set({ status: VoucherUsageStatus.RELEASED })
-      .where('id = :id', { id: usage.id })
-      .andWhere('status = :reserved', { reserved: VoucherUsageStatus.RESERVED })
+      .update(VoucherCode)
+      .set({
+        status: VoucherCodeStatus.AVAILABLE,
+        orderId: null,
+        userId: null,
+        discountAmount: 0,
+        reservedAt: null,
+      })
+      .where('id = :id', { id: codeEntity.id })
+      .andWhere('status = :reserved', { reserved: VoucherCodeStatus.RESERVED })
       .execute();
 
-    // Chỉ giảm used_count khi chính thao tác này vừa chuyển RESERVED -> RELEASED
     if (releaseResult.affected && releaseResult.affected > 0) {
       await manager
         .createQueryBuilder()
         .update(Voucher)
         .set({ usedCount: () => 'GREATEST(0, used_count - 1)' })
-        .where('id = :voucherId', { voucherId: usage.voucherId })
+        .where('id = :voucherId', { voucherId: codeEntity.voucherId })
         .execute();
     }
   }

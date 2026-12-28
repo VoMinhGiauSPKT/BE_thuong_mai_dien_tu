@@ -19,17 +19,20 @@ import {
 } from '../../common/utils/transform.util.js';
 import { VoucherDiscountType } from '../enums/voucher-discount-type.enum.js';
 import { VoucherVisibility } from '../enums/voucher-visibility.enum.js';
-import { VOUCHER_CODE_REGEX } from '../vouchers.constants.js';
+import {
+  MAX_CODES_PER_VOUCHER,
+  VOUCHER_CODE_REGEX,
+} from '../vouchers.constants.js';
 
 export class UpdateVoucherDto {
   @IsOptional()
   @Transform(({ value }) =>
     typeof value === 'string' ? value.trim().toUpperCase() : value,
   )
-  @IsString({ message: 'Mã voucher phải là chuỗi' })
+  @IsString({ message: 'Mã / tiền tố voucher phải là chuỗi' })
   @Matches(VOUCHER_CODE_REGEX, {
     message:
-      'Mã voucher chỉ gồm chữ hoa, số, dấu gạch ngang (-) hoặc gạch dưới (_), dài 3–50 ký tự',
+      'Mã / tiền tố chỉ gồm chữ hoa, số, dấu gạch ngang (-) hoặc gạch dưới (_), dài 3–40 ký tự',
   })
   code?: string;
 
@@ -63,17 +66,12 @@ export class UpdateVoucherDto {
 
   @IsOptional()
   @Transform(parseOptionalNumber)
-  @IsInt({ message: 'Tổng lượt sử dụng phải là số nguyên' })
-  @Min(1, { message: 'Tổng lượt sử dụng phải lớn hơn 0' })
-  @Max(100000, { message: 'Tổng lượt sử dụng tối đa 100.000' })
+  @IsInt({ message: 'Số lượng mã phát hành phải là số nguyên' })
+  @Min(1, { message: 'Số lượng mã phát hành phải lớn hơn 0' })
+  @Max(MAX_CODES_PER_VOUCHER, {
+    message: `Số lượng mã phát hành tối đa ${MAX_CODES_PER_VOUCHER} mã mỗi đợt`,
+  })
   usageLimit?: number;
-
-  @IsOptional()
-  @Transform(parseOptionalNumber)
-  @IsInt({ message: 'Giới hạn mỗi tài khoản phải là số nguyên' })
-  @Min(1, { message: 'Giới hạn mỗi tài khoản phải lớn hơn 0' })
-  @Max(100, { message: 'Giới hạn mỗi tài khoản tối đa 100' })
-  perUserLimit?: number;
 
   @IsOptional()
   @IsEnum(VoucherVisibility, { message: 'Chế độ hiển thị không hợp lệ' })

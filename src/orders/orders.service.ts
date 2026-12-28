@@ -100,9 +100,9 @@ export class OrdersService {
   }
 
   private assertEventOpenForSale(
-    event: Pick<Event, 'id' | 'status'> | null,
+    event: Pick<Event, 'id' | 'status' | 'startTime' | 'endTime'> | null,
     throwNotFound = false,
-  ): asserts event is Pick<Event, 'id' | 'status'> {
+  ): asserts event is Pick<Event, 'id' | 'status' | 'startTime' | 'endTime'> {
     if (!event) {
       if (throwNotFound) {
         throw new NotFoundException('Không tìm thấy sự kiện');
@@ -113,7 +113,20 @@ export class OrdersService {
     }
     if (event.status !== EventStatus.PUBLISHED) {
       throw new BadRequestException(
-        'Sự kiện hiện không mở bán vé, không thể tạo đơn hàng',
+        event.status === EventStatus.COMPLETED
+          ? 'Sự kiện đã kết thúc, không thể mua vé'
+          : 'Sự kiện hiện không mở bán vé, không thể tạo đơn hàng',
+      );
+    }
+    const now = Date.now();
+    const startMs = new Date(event.startTime).getTime();
+    const endMs = new Date(event.endTime).getTime();
+    if (!Number.isNaN(endMs) && now >= endMs) {
+      throw new BadRequestException('Sự kiện đã kết thúc, không thể mua vé');
+    }
+    if (!Number.isNaN(startMs) && now >= startMs) {
+      throw new BadRequestException(
+        'Sự kiện đang diễn ra, đã ngừng mở bán vé',
       );
     }
   }
@@ -348,7 +361,13 @@ export class OrdersService {
 
     const event = await this.eventRepo.findOne({
       where: { id: dto.eventId },
-      select: { id: true, status: true, title: true },
+      select: {
+        id: true,
+        status: true,
+        title: true,
+        startTime: true,
+        endTime: true,
+      },
     });
     this.assertEventOpenForSale(event, true);
 
@@ -412,6 +431,8 @@ export class OrdersService {
             status: true,
             organizerId: true,
             categoryId: true,
+            startTime: true,
+            endTime: true,
           },
         });
         this.assertEventOpenForSale(freshEvent);
@@ -431,7 +452,13 @@ export class OrdersService {
           | Awaited<ReturnType<VouchersService['reserveVoucherForOrder']>>
           | null = null;
 
-        if (dto.voucherCode) {
+        if (dto.voucherCode && dto.voucherId) {
+          throw new BadRequestException(
+            'Mỗi đơn hàng chỉ áp dụng tối đa 1 mã giảm giá',
+          );
+        }
+
+        if (dto.voucherCode || dto.voucherId) {
           reservedVoucher = await this.vouchersService.reserveVoucherForOrder(
             manager,
             {
@@ -439,6 +466,7 @@ export class OrdersService {
               event: freshEvent,
               subtotalAmount,
               voucherCode: dto.voucherCode,
+              voucherId: dto.voucherId,
             },
           );
           organizerDiscountAmount =
@@ -446,7 +474,7 @@ export class OrdersService {
           platformDiscountAmount =
             reservedVoucher.pricing.platformDiscountAmount;
           finalTotalAmount = reservedVoucher.pricing.totalAmount;
-          appliedVoucherCode = reservedVoucher.voucher.code;
+          appliedVoucherCode = reservedVoucher.voucherCodeEntity.code;
         }
 
         const isFreeOrder = finalTotalAmount === 0;
@@ -494,8 +522,8 @@ export class OrdersService {
         await manager.save(OrderItem, itemEntities);
 
         if (reservedVoucher) {
-          await this.vouchersService.createVoucherUsageRecord(manager, {
-            voucher: reservedVoucher.voucher,
+          await this.vouchersService.bindVoucherCodeToOrder(manager, {
+            voucherCodeEntity: reservedVoucher.voucherCodeEntity,
             orderId: createdOrder.id,
             userId,
             discountAmount: reservedVoucher.pricing.discountAmount,

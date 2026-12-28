@@ -21,6 +21,7 @@ import { GetVouchersQueryDto } from './dto/get-vouchers-query.dto.js';
 import { LockVoucherDto } from './dto/lock-voucher.dto.js';
 import {
   GetAvailableVouchersQueryDto,
+  GetVoucherCodesQueryDto,
   PreviewVoucherDto,
 } from './dto/preview-voucher.dto.js';
 import { UpdateVoucherDto } from './dto/update-voucher.dto.js';
@@ -36,6 +37,18 @@ export class VouchersController {
   @Get('vouchers/available')
   getAvailableVouchers(@Query() query: GetAvailableVouchersQueryDto) {
     return this.vouchersService.getAvailableVouchersForEvent(query.eventId);
+  }
+
+  @Roles(UserRole.CUSTOMER, UserRole.ORGANIZER, UserRole.ADMIN)
+  @Get('vouchers/my-available')
+  getMyAvailableVouchers(
+    @CurrentUser() user: JwtPayload,
+    @Query() query: GetAvailableVouchersQueryDto,
+  ) {
+    return this.vouchersService.getAvailableVouchersForEvent(
+      query.eventId,
+      user.sub,
+    );
   }
 
   @Roles(UserRole.CUSTOMER, UserRole.ORGANIZER, UserRole.ADMIN)
@@ -71,6 +84,16 @@ export class VouchersController {
     @Param('id', ParseIntPipe) id: number,
   ) {
     return this.vouchersService.getOrganizerVoucherById(user.sub, id);
+  }
+
+  @Roles(UserRole.ORGANIZER)
+  @Get('organizer/vouchers/:id/codes')
+  getOrganizerVoucherCodes(
+    @CurrentUser() user: JwtPayload,
+    @Param('id', ParseIntPipe) id: number,
+    @Query() query: GetVoucherCodesQueryDto,
+  ) {
+    return this.vouchersService.getOrganizerVoucherCodes(user.sub, id, query);
   }
 
   @Roles(UserRole.ORGANIZER)
@@ -113,6 +136,15 @@ export class VouchersController {
   @Get('admin/vouchers/:id')
   getAdminVoucherById(@Param('id', ParseIntPipe) id: number) {
     return this.vouchersService.getAdminVoucherById(id);
+  }
+
+  @Roles(UserRole.ADMIN)
+  @Get('admin/vouchers/:id/codes')
+  getAdminVoucherCodes(
+    @Param('id', ParseIntPipe) id: number,
+    @Query() query: GetVoucherCodesQueryDto,
+  ) {
+    return this.vouchersService.getAdminVoucherCodes(id, query);
   }
 
   @Roles(UserRole.ADMIN)

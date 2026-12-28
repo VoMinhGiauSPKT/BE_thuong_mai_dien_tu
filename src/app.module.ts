@@ -43,24 +43,30 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     // 2. Kết nối MySQL bất đồng bộ sau khi ConfigService đã sẵn sàng
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        type: 'mysql',
-        host: config.get<string>('DB_HOST', 'localhost'),
-        port: Number(config.get<string>('DB_PORT', '3306')),
-        username: config.get<string>('DB_USERNAME', 'root'),
-        password: config.get<string>('DB_PASSWORD', ''),
-        database: config.get<string>('DB_NAME', 'event_ticketing_db'),
-        charset: 'utf8mb4',
-        autoLoadEntities: true,
-        synchronize: config.get<string>('DB_SYNCHRONIZE') === 'true',
-        migrations: DB_MIGRATIONS,
-        migrationsRun:
-          config.get<string>('DB_MIGRATIONS_RUN', 'true') !== 'false',
-        extra: {
-          allowPublicKeyRetrieval: true,
-        },
-        // logging: true,
-      }),
+      useFactory: (config: ConfigService) => {
+        const useSsl = config.get<string>('DB_SSL') === 'true';
+        return {
+          type: 'mysql',
+          host: config.get<string>('DB_HOST', 'localhost'),
+          port: Number(config.get<string>('DB_PORT', '3306')),
+          username: config.get<string>('DB_USERNAME', 'root'),
+          password: config.get<string>('DB_PASSWORD', ''),
+          database: config.get<string>('DB_NAME', 'event_ticketing_db'),
+          charset: 'utf8mb4',
+          autoLoadEntities: true,
+          synchronize: config.get<string>('DB_SYNCHRONIZE') === 'true',
+          migrations: DB_MIGRATIONS,
+          migrationsRun:
+            config.get<string>('DB_MIGRATIONS_RUN', 'true') !== 'false',
+          ssl: useSsl
+            ? { minVersion: 'TLSv1.2', rejectUnauthorized: true }
+            : undefined,
+          extra: {
+            allowPublicKeyRetrieval: true,
+          },
+          // logging: true,
+        };
+      },
     }),
 
     ObserveModule.forRoot({
