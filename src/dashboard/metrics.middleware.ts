@@ -26,11 +26,11 @@ export class MetricsMiddleware implements NestMiddleware {
       finishActive();
 
       const routeObj = req.route as { path?: unknown } | undefined;
-      if (!routeObj || typeof routeObj.path !== 'string') {
-        return;
-      }
+      const route =
+        routeObj && typeof routeObj.path === 'string'
+          ? `${req.baseUrl || ''}${routeObj.path}`
+          : 'UNMATCHED';
 
-      const route = `${req.baseUrl || ''}${routeObj.path}`;
       const latencyMs = Number(process.hrtime.bigint() - startNs) / 1_000_000;
 
       this.metricsService.record(latencyMs, res.statusCode, {
