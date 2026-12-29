@@ -12,6 +12,7 @@ import { PaginationQueryDto } from '../../common/dto/pagination-query.dto.js';
 import {
   parseOptionalNumber,
   trimToUndefined,
+  trimUpperToUndefined,
 } from '../../common/utils/transform.util.js';
 import { VoucherCodeStatus } from '../enums/voucher-code-status.enum.js';
 
@@ -27,11 +28,7 @@ export class PreviewVoucherDto {
   subtotalAmount: number;
 
   @IsOptional()
-  @Transform(({ value }) => {
-    if (typeof value !== 'string') return value;
-    const trimmed = value.trim().toUpperCase();
-    return trimmed === '' ? undefined : trimmed;
-  })
+  @Transform(trimUpperToUndefined)
   @IsString({ message: 'voucherCode phải là chuỗi' })
   @MaxLength(64, { message: 'Mã giảm giá tối đa 64 ký tự' })
   voucherCode?: string;

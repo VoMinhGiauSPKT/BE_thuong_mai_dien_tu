@@ -12,6 +12,9 @@ import {
   PaymentsController,
 } from './orders.controller.js';
 import { OrdersService } from './orders.service.js';
+import { OrderFulfillmentService } from './services/order-fulfillment.service.js';
+import { OrderPaymentService } from './services/order-payment.service.js';
+import { OrderQueryService } from './services/order-query.service.js';
 
 @Module({
   imports: [
@@ -25,6 +28,11 @@ import { OrdersService } from './orders.service.js';
     AdminOrdersController,
     PaymentsController,
   ],
-  providers: [OrdersService],
+  providers: [
+    OrderFulfillmentService,
+    OrderPaymentService,
+    OrderQueryService,
+    OrdersService,
+  ],
 })
 export class OrdersModule {}

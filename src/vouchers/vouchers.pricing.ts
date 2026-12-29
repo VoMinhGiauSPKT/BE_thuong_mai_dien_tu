@@ -4,12 +4,12 @@ import { VoucherDiscountType } from './enums/voucher-discount-type.enum.js';
 import { VoucherIssuerType } from './enums/voucher-issuer-type.enum.js';
 import { VoucherStatus } from './enums/voucher-status.enum.js';
 import { VoucherVisibility } from './enums/voucher-visibility.enum.js';
+import { PLATFORM_FEE_RATE } from '../common/constants/platform.constants.js';
 import {
   CODE_RANDOM_ALPHABET,
   CODE_RANDOM_LENGTH,
   MAX_ORGANIZER_DISCOUNT_PERCENT,
   MIN_VIETQR_AMOUNT,
-  VOUCHER_PLATFORM_FEE_RATE,
 } from './vouchers.constants.js';
 
 export interface VoucherPricingInput {
@@ -117,9 +117,7 @@ export function calculateIntegerFeeBreakdown(billableAmount: number): {
   organizerNetAmount: number;
 } {
   const normalizedBillable = Math.max(0, Math.round(billableAmount));
-  const platformFee = Math.round(
-    normalizedBillable * VOUCHER_PLATFORM_FEE_RATE,
-  );
+  const platformFee = Math.round(normalizedBillable * PLATFORM_FEE_RATE);
   const organizerNetAmount = normalizedBillable - platformFee;
   return { platformFee, organizerNetAmount };
 }

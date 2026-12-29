@@ -13,7 +13,9 @@ import {
   ValidateIf,
 } from 'class-validator';
 import {
+  HOTLINE_REGEX,
   IMAGE_URL_REGEX,
+  MAX_HOTLINE_LENGTH,
   MAX_IMAGE_URL_LENGTH,
 } from '../../common/constants/validation.constants.js';
 import {
@@ -79,6 +81,17 @@ export class UpdateEventDto {
   @IsNotEmpty({ message: 'Thành phố không được để trống' })
   @MaxLength(100, { message: 'Tên thành phố tối đa 100 ký tự' })
   city?: string;
+
+  @IsOptional()
+  @Transform(trimToNull)
+  @IsString({ message: 'Hotline hỗ trợ phải là chuỗi ký tự' })
+  @MaxLength(MAX_HOTLINE_LENGTH, {
+    message: `Hotline hỗ trợ tối đa ${MAX_HOTLINE_LENGTH} ký tự`,
+  })
+  @Matches(HOTLINE_REGEX, {
+    message: 'Hotline hỗ trợ không hợp lệ (ví dụ: 0901234567 hoặc 1900 1234)',
+  })
+  hotline?: string | null;
 
   @IsOptional()
   @Transform(parseOptionalNullableNumber)

@@ -9,8 +9,9 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, type SelectQueryBuilder } from 'typeorm';
 import { Category } from '../categories/entities/category.entity.js';
-import { paginateQuery, toLikePattern } from '../common/utils/query.util.js';
 import { isDuplicateEntryError } from '../common/utils/db-error.util.js';
+import { resolveEventSupportHotline } from '../common/utils/hotline.util.js';
+import { paginateQuery, toLikePattern } from '../common/utils/query.util.js';
 import { slugify } from '../common/utils/string.util.js';
 import { TicketTier } from '../tickets/entities/ticket-tier.entity.js';
 import { serializeTicketTier } from '../tickets/tickets.serializer.js';
@@ -35,6 +36,7 @@ export class EventsService {
 
   private createEventQuery(
     organizerVisibility: 'none' | 'public' | 'admin',
+    includeSupportContact = false,
   ): SelectQueryBuilder<Event> {
     const qb = this.eventRepo.createQueryBuilder('event');
 
@@ -51,6 +53,7 @@ export class EventsService {
         'event.venueName',
         'event.address',
         'event.city',
+        ...(includeSupportContact ? ['event.hotline'] : []),
         'event.latitude',
         'event.longitude',
         'event.startTime',
@@ -71,6 +74,7 @@ export class EventsService {
       qb.leftJoin('event.organizer', 'organizer').addSelect([
         'organizer.id',
         'organizer.organizationName',
+        ...(includeSupportContact ? ['organizer.phone'] : []),
       ]);
     } else if (organizerVisibility === 'admin') {
       qb.leftJoin('event.organizer', 'organizer').addSelect([
@@ -168,6 +172,7 @@ export class EventsService {
           venueName: dto.venueName,
           address: dto.address,
           city: dto.city,
+          hotline: dto.hotline ?? null,
           latitude,
           longitude,
           startTime: dto.startTime,
@@ -315,6 +320,7 @@ export class EventsService {
     if (dto.venueName !== undefined) event.venueName = dto.venueName;
     if (dto.address !== undefined) event.address = dto.address;
     if (dto.city !== undefined) event.city = dto.city;
+    if (dto.hotline !== undefined) event.hotline = dto.hotline;
     event.latitude = nextLatitude;
     event.longitude = nextLongitude;
     event.startTime = nextStartTime;
@@ -493,7 +499,7 @@ export class EventsService {
   }
 
   async getPublicEventBySlug(slug: string) {
-    const event = await this.createEventQuery('public')
+    const event = await this.createEventQuery('public', true)
       .addSelect('category.isActive')
       .where('event.slug = :slug', { slug: slug.trim() })
       .andWhere('event.status IN (:...statuses)', {
@@ -506,8 +512,35 @@ export class EventsService {
     }
 
     void this.eventRepo.increment({ id: event.id }, 'viewCount', 1);
-    event.viewCount = (event.viewCount ?? 0) + 1;
 
-    return event;
+    return {
+      id: event.id,
+      categoryId: event.categoryId,
+      organizerId: event.organizerId,
+      title: event.title,
+      slug: event.slug,
+      bannerUrl: event.bannerUrl,
+      seatMapUrl: event.seatMapUrl,
+      description: event.description,
+      venueName: event.venueName,
+      address: event.address,
+      city: event.city,
+      latitude: event.latitude,
+      longitude: event.longitude,
+      startTime: event.startTime,
+      endTime: event.endTime,
+      status: event.status,
+      viewCount: (event.viewCount ?? 0) + 1,
+      createdAt: event.createdAt,
+      updatedAt: event.updatedAt,
+      category: event.category,
+      organizer: event.organizer
+        ? {
+            id: event.organizer.id,
+            organizationName: event.organizer.organizationName,
+          }
+        : undefined,
+      supportHotline: resolveEventSupportHotline(event),
+    };
   }
 }

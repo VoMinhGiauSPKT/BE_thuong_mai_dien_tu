@@ -84,7 +84,6 @@ function serializeComplaintBase(complaint: EventComplaint) {
   return {
     id: complaint.id,
     eventId: complaint.eventId,
-    target: complaint.target,
     title: complaint.title,
     content: complaint.content,
     imageUrl: complaint.imageUrl,
@@ -102,28 +101,11 @@ export function serializeCustomerComplaint(complaint: EventComplaint) {
 
   return {
     ...serializeComplaintBase(complaint),
-    organizerReply: complaint.organizerReply ?? null,
-    organizerRepliedAt: complaint.organizerRepliedAt ?? null,
     adminReply: complaint.adminReply ?? null,
     adminRepliedAt: complaint.adminRepliedAt ?? null,
     canEdit: canModify,
     canDelete: canModify,
     isLocked: !canModify,
-    event: serializeComplaintEvent(complaint.event),
-  };
-}
-
-export function serializeOrganizerComplaint(complaint: EventComplaint) {
-  return {
-    ...serializeComplaintBase(complaint),
-    organizerReply: complaint.organizerReply ?? null,
-    organizerRepliedAt: complaint.organizerRepliedAt ?? null,
-    complainer: complaint.user
-      ? {
-          id: complaint.user.id,
-          fullName: complaint.user.fullName,
-        }
-      : undefined,
     event: serializeComplaintEvent(complaint.event),
   };
 }

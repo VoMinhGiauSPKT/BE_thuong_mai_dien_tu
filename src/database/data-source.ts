@@ -10,6 +10,8 @@ import { Order } from '../orders/entities/order.entity.js';
 import { TicketTier } from '../tickets/entities/ticket-tier.entity.js';
 import { Ticket } from '../tickets/entities/ticket.entity.js';
 import { User } from '../users/entities/user.entity.js';
+import { VoucherCode } from '../vouchers/entities/voucher-code.entity.js';
+import { Voucher } from '../vouchers/entities/voucher.entity.js';
 import { DB_MIGRATIONS } from './migrations/index.js';
 
 const AppDataSource = new DataSource({
@@ -32,6 +34,8 @@ const AppDataSource = new DataSource({
     SecurityLog,
     EventComplaint,
     ComplaintTicketTier,
+    Voucher,
+    VoucherCode,
   ],
   migrations: DB_MIGRATIONS,
   ssl:

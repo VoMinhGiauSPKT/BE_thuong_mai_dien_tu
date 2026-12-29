@@ -23,7 +23,10 @@ import {
   DEFAULT_MY_TICKET_EVENTS_PER_PAGE,
   MAX_TIERS_PER_EVENT,
 } from './tickets.constants.js';
-import { serializeTicketTier } from './tickets.serializer.js';
+import {
+  serializeMyTicket,
+  serializeTicketTier,
+} from './tickets.serializer.js';
 
 @Injectable()
 export class TicketsService {
@@ -426,7 +429,7 @@ export class TicketsService {
   }
 
   // API 8 (Bước 4): Khách hàng lấy vé QR đã mua (hỗ trợ lọc theo eventId)
-  getMyTickets(userId: number, eventId?: number) {
+  async getMyTickets(userId: number, eventId?: number) {
     const qb = this.ticketRepo
       .createQueryBuilder('ticket')
       .leftJoin('ticket.event', 'event')
@@ -435,11 +438,18 @@ export class TicketsService {
         'event.title',
         'event.slug',
         'event.bannerUrl',
+        'event.hotline',
         'event.startTime',
         'event.endTime',
         'event.venueName',
         'event.address',
         'event.city',
+      ])
+      .leftJoin('event.organizer', 'organizer')
+      .addSelect([
+        'organizer.id',
+        'organizer.organizationName',
+        'organizer.phone',
       ])
       .leftJoin('ticket.ticketTier', 'ticketTier')
       .addSelect(['ticketTier.id', 'ticketTier.name', 'ticketTier.price'])
@@ -456,7 +466,8 @@ export class TicketsService {
       qb.andWhere('ticket.eventId = :eventId', { eventId });
     }
 
-    return qb.orderBy('ticket.createdAt', 'DESC').getMany();
+    const tickets = await qb.orderBy('ticket.createdAt', 'DESC').getMany();
+    return tickets.map(serializeMyTicket);
   }
 
   // API 9: Danh sách sự kiện đã mua vé (tìm kiếm + lọc tab + phân trang ở server)

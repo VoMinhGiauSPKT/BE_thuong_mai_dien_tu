@@ -3,7 +3,6 @@ import {
   ArrayMinSize,
   ArrayUnique,
   IsArray,
-  IsEnum,
   IsInt,
   IsOptional,
   IsString,
@@ -27,7 +26,6 @@ import {
   MIN_COMPLAINT_CONTENT_LENGTH,
   MIN_COMPLAINT_TITLE_LENGTH,
 } from '../complaints.constants.js';
-import { ComplaintTarget } from '../enums/complaint-target.enum.js';
 
 export class ComplaintOptionalFieldsDto {
   @IsOptional()
@@ -58,11 +56,6 @@ export class CreateComplaintDto extends ComplaintOptionalFieldsDto {
   @IsInt({ message: 'eventId phải là số nguyên' })
   @Min(1, { message: 'eventId không hợp lệ' })
   eventId: number;
-
-  @IsEnum(ComplaintTarget, {
-    message: 'Đối tượng tiếp nhận khiếu nại chỉ hỗ trợ ORGANIZER hoặc ADMIN',
-  })
-  target: ComplaintTarget;
 
   @Transform(trimString)
   @IsString({ message: 'Tiêu đề khiếu nại phải là chuỗi ký tự' })

@@ -5,13 +5,21 @@ import { Test, type TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
-import type { Repository } from 'typeorm';
+import { DataSource, In, type Repository } from 'typeorm';
 import { AppModule } from '../src/app.module.js';
+import { Category } from '../src/categories/entities/category.entity.js';
 import { UserRole } from '../src/common/enums/user-role.enum.js';
 import { EventComplaint } from '../src/complaints/entities/event-complaint.entity.js';
 import { ComplaintStatus } from '../src/complaints/enums/complaint-status.enum.js';
-import { ComplaintTarget } from '../src/complaints/enums/complaint-target.enum.js';
+import { Event } from '../src/events/entities/event.entity.js';
+import { EventStatus } from '../src/events/enums/event-status.enum.js';
+import { OrderItem } from '../src/orders/entities/order-item.entity.js';
+import { OrderStatus } from '../src/orders/enums/order-status.enum.js';
+import { TicketTier } from '../src/tickets/entities/ticket-tier.entity.js';
+import { Ticket } from '../src/tickets/entities/ticket.entity.js';
+import { TicketStatus } from '../src/tickets/enums/ticket-status.enum.js';
 import { User } from '../src/users/entities/user.entity.js';
+import { OrganizerStatus } from '../src/users/enums/organizer-status.enum.js';
 
 interface TestResponseMeta {
   total: number;
@@ -22,9 +30,7 @@ interface TestResponseMeta {
 
 interface TestCustomerComplaint {
   id: number;
-  target: ComplaintTarget;
   status: ComplaintStatus;
-  organizerReply: string | null;
   adminReply: string | null;
   imageUrl: string | null;
   attendedTiers: Array<{ tierId: number | null; tierName: string }>;
@@ -42,62 +48,108 @@ interface TestCustomerEventItem {
     title: string;
   };
   usedTiers: Array<{ id: number; name: string; count: number }>;
-  hasOrganizerComplaint: boolean;
-  organizerComplaint: TestCustomerComplaint | null;
-  hasAdminComplaint: boolean;
-  adminComplaint: TestCustomerComplaint | null;
+  hasComplaint: boolean;
+  complaint: TestCustomerComplaint | null;
 }
 
-interface TestOrganizerResponse {
-  data: Array<{
-    id: number;
-    eventId: number;
-    target: ComplaintTarget;
-    status: ComplaintStatus;
-    organizerReply: string | null;
-    complainer?: { id: number; fullName: string; email?: string };
-  }>;
-  meta: TestResponseMeta;
-}
-
-describe('Complaints 3-party workflow (e2e)', () => {
+describe('Complaints Customer-Admin workflow (e2e)', () => {
   let app: INestApplication<App>;
+  let dataSource: DataSource;
   let complaintRepo: Repository<EventComplaint>;
+  let categoryRepo: Repository<Category>;
   let userRepo: Repository<User>;
+  let eventRepo: Repository<Event>;
+  let tierRepo: Repository<TicketTier>;
+  let orderItemRepo: Repository<OrderItem>;
+  let ticketRepo: Repository<Ticket>;
   let jwtService: JwtService;
   let accessSecret: string;
 
   const createdComplaintIds: number[] = [];
-  const seededSessionUserIds: number[] = [];
+  const createdTicketIds: number[] = [];
+  const createdOrderIds: number[] = [];
+  const createdTierIds: number[] = [];
+  const createdEventIds: number[] = [];
+  const createdUserIds: number[] = [];
+  let createdCategoryId: number | null = null;
 
   let adminToken = '';
-  let org1Token = '';
-  let org2Token = '';
+  let orgToken = '';
   let customer1Token = '';
   let customer2Token = '';
 
-  const issueAccessToken = async (userId: number, fallbackRole: UserRole) => {
-    const user = await userRepo
-      .createQueryBuilder('user')
-      .addSelect('user.refreshTokenHash')
-      .where('user.id = :userId', { userId })
-      .getOneOrFail();
+  let orgEmail = '';
+  let customer1Email = '';
+  let primaryEventId = 0;
+  let secondaryEventId = 0;
+  let noUsedEventId = 0;
+  let primaryTier1Id = 0;
+  let primaryTier2Id = 0;
+  let unusedTierId = 0;
+  let secondaryTierId = 0;
 
-    if (!user.refreshTokenHash) {
-      await userRepo.update(userId, {
-        refreshTokenHash: 'e2e-temporary-session-hash',
-      });
-      seededSessionUserIds.push(userId);
-    }
-
-    return jwtService.signAsync(
+  const signToken = (user: User) =>
+    jwtService.signAsync(
       {
         sub: user.id,
         email: user.email,
-        role: user.role ?? fallbackRole,
+        role: user.role,
       },
       { secret: accessSecret, expiresIn: '15m' },
     );
+
+  const insertOrderWithTicket = async (params: {
+    orderCode: string;
+    userId: number;
+    eventId: number;
+    tiers: Array<{ tier: TicketTier; status: TicketStatus }>;
+  }) => {
+    const insertResult: unknown = await dataSource.query(
+      `INSERT INTO orders (order_code, user_id, event_id, total_amount, status, payment_method) VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        params.orderCode,
+        params.userId,
+        params.eventId,
+        0,
+        OrderStatus.PAID,
+        'MOCK',
+      ],
+    );
+    const orderId = Number(
+      (insertResult as { insertId?: number | string }).insertId,
+    );
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      throw new Error('Failed to create temporary E2E order');
+    }
+    createdOrderIds.push(orderId);
+
+    for (const [idx, entry] of params.tiers.entries()) {
+      const orderItem = await orderItemRepo.save(
+        orderItemRepo.create({
+          orderId,
+          ticketTierId: entry.tier.id,
+          tierName: entry.tier.name,
+          unitPrice: 0,
+          quantity: 1,
+          subtotal: 0,
+        }),
+      );
+
+      const ticket = await ticketRepo.save(
+        ticketRepo.create({
+          orderId,
+          orderItemId: orderItem.id,
+          eventId: params.eventId,
+          userId: params.userId,
+          ticketTierId: entry.tier.id,
+          ticketCode: `${params.orderCode}-T${idx + 1}`,
+          status: entry.status,
+          checkedInAt:
+            entry.status === TicketStatus.USED ? new Date() : null,
+        }),
+      );
+      createdTicketIds.push(ticket.id);
+    }
   };
 
   beforeAll(async () => {
@@ -115,85 +167,302 @@ describe('Complaints 3-party workflow (e2e)', () => {
     );
     await app.init();
 
+    dataSource = moduleFixture.get(DataSource);
     complaintRepo = moduleFixture.get<Repository<EventComplaint>>(
       getRepositoryToken(EventComplaint),
     );
+    categoryRepo = moduleFixture.get<Repository<Category>>(
+      getRepositoryToken(Category),
+    );
     userRepo = moduleFixture.get<Repository<User>>(getRepositoryToken(User));
+    eventRepo = moduleFixture.get<Repository<Event>>(getRepositoryToken(Event));
+    tierRepo = moduleFixture.get<Repository<TicketTier>>(
+      getRepositoryToken(TicketTier),
+    );
+    orderItemRepo = moduleFixture.get<Repository<OrderItem>>(
+      getRepositoryToken(OrderItem),
+    );
+    ticketRepo = moduleFixture.get<Repository<Ticket>>(
+      getRepositoryToken(Ticket),
+    );
     jwtService = moduleFixture.get<JwtService>(JwtService);
     const configService = moduleFixture.get<ConfigService>(ConfigService);
     accessSecret = configService.getOrThrow<string>('JWT_ACCESS_SECRET');
 
-    await complaintRepo.delete({ userId: 5, eventId: 2 });
-    await complaintRepo.delete({ userId: 6, eventId: 2 });
+    const runTag = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+    orgEmail = `e2e-org-${runTag}@example.com`;
+    customer1Email = `e2e-cus1-${runTag}@example.com`;
 
-    [adminToken, org1Token, org2Token, customer1Token, customer2Token] =
-      await Promise.all([
-        issueAccessToken(1, UserRole.ADMIN),
-        issueAccessToken(2, UserRole.ORGANIZER),
-        issueAccessToken(3, UserRole.ORGANIZER),
-        issueAccessToken(5, UserRole.CUSTOMER),
-        issueAccessToken(6, UserRole.CUSTOMER),
-      ]);
+    const category = await categoryRepo.save(
+      categoryRepo.create({
+        name: `E2E Category ${runTag}`,
+        slug: `e2e-cat-${runTag}`,
+        isActive: true,
+      }),
+    );
+    createdCategoryId = category.id;
+
+    const [adminUser, orgUser, customer1, customer2] = await userRepo.save([
+      userRepo.create({
+        email: `e2e-admin-${runTag}@example.com`,
+        passwordHash: 'e2e-hash',
+        fullName: 'E2E Admin',
+        role: UserRole.ADMIN,
+        refreshTokenHash: 'e2e-session-hash',
+      }),
+      userRepo.create({
+        email: orgEmail,
+        passwordHash: 'e2e-hash',
+        fullName: 'E2E Organizer',
+        phone: '0987654321',
+        role: UserRole.ORGANIZER,
+        organizerStatus: OrganizerStatus.APPROVED,
+        organizationName: 'E2E Organizer Hub',
+        refreshTokenHash: 'e2e-session-hash',
+      }),
+      userRepo.create({
+        email: customer1Email,
+        passwordHash: 'e2e-hash',
+        fullName: 'E2E Customer One',
+        phone: '0901112223',
+        role: UserRole.CUSTOMER,
+        refreshTokenHash: 'e2e-session-hash',
+      }),
+      userRepo.create({
+        email: `e2e-cus2-${runTag}@example.com`,
+        passwordHash: 'e2e-hash',
+        fullName: 'E2E Customer Two',
+        role: UserRole.CUSTOMER,
+        refreshTokenHash: 'e2e-session-hash',
+      }),
+    ]);
+    createdUserIds.push(adminUser.id, orgUser.id, customer1.id, customer2.id);
+
+    const startTime = new Date(Date.now() - 3 * 24 * 3600 * 1000);
+    const endTime = new Date(Date.now() - 2 * 24 * 3600 * 1000);
+
+    const [eventPrimary, eventSecondary, eventNoUsed] = await eventRepo.save([
+      eventRepo.create({
+        categoryId: category.id,
+        organizerId: orgUser.id,
+        title: `E2E Event Primary ${runTag}`,
+        slug: `e2e-event-primary-${runTag}`,
+        description: 'Sự kiện chính dùng kiểm thử khiếu nại E2E.',
+        venueName: 'Nhà hát E2E',
+        address: '01 Đường E2E',
+        city: 'Hà Nội',
+        startTime,
+        endTime,
+        status: EventStatus.PUBLISHED,
+      }),
+      eventRepo.create({
+        categoryId: category.id,
+        organizerId: orgUser.id,
+        title: `E2E Event Secondary ${runTag}`,
+        slug: `e2e-event-secondary-${runTag}`,
+        description: 'Sự kiện phụ kiểm thử xóa khiếu nại E2E.',
+        venueName: 'Sân khấu E2E 2',
+        address: '02 Đường E2E',
+        city: 'TP. Hồ Chí Minh',
+        startTime,
+        endTime,
+        status: EventStatus.PUBLISHED,
+      }),
+      eventRepo.create({
+        categoryId: category.id,
+        organizerId: orgUser.id,
+        title: `E2E Event NoUsed ${runTag}`,
+        slug: `e2e-event-nouseds-${runTag}`,
+        description: 'Sự kiện chưa check-in cho E2E.',
+        venueName: 'Sân khấu E2E 3',
+        address: '03 Đường E2E',
+        city: 'Đà Nẵng',
+        startTime,
+        endTime,
+        status: EventStatus.PUBLISHED,
+      }),
+    ]);
+    createdEventIds.push(eventPrimary.id, eventSecondary.id, eventNoUsed.id);
+    primaryEventId = eventPrimary.id;
+    secondaryEventId = eventSecondary.id;
+    noUsedEventId = eventNoUsed.id;
+
+    const [tierA1, tierA2, tierUnused, tierB1, tierC1] = await tierRepo.save([
+      tierRepo.create({
+        eventId: eventPrimary.id,
+        name: 'Standard Pass',
+        price: 100000,
+        totalQuantity: 100,
+      }),
+      tierRepo.create({
+        eventId: eventPrimary.id,
+        name: 'Pro Builder',
+        price: 200000,
+        totalQuantity: 100,
+      }),
+      tierRepo.create({
+        eventId: eventPrimary.id,
+        name: 'Unused Tier',
+        price: 300000,
+        totalQuantity: 100,
+      }),
+      tierRepo.create({
+        eventId: eventSecondary.id,
+        name: 'VIP Pass',
+        price: 250000,
+        totalQuantity: 100,
+      }),
+      tierRepo.create({
+        eventId: eventNoUsed.id,
+        name: 'General Pass',
+        price: 150000,
+        totalQuantity: 100,
+      }),
+    ]);
+    createdTierIds.push(
+      tierA1.id,
+      tierA2.id,
+      tierUnused.id,
+      tierB1.id,
+      tierC1.id,
+    );
+    primaryTier1Id = tierA1.id;
+    primaryTier2Id = tierA2.id;
+    unusedTierId = tierUnused.id;
+    secondaryTierId = tierB1.id;
+
+    await insertOrderWithTicket({
+      orderCode: `E2E-ORD1-${runTag}`,
+      userId: customer1.id,
+      eventId: eventPrimary.id,
+      tiers: [
+        { tier: tierA1, status: TicketStatus.USED },
+        { tier: tierA2, status: TicketStatus.USED },
+      ],
+    });
+    await insertOrderWithTicket({
+      orderCode: `E2E-ORD2-${runTag}`,
+      userId: orgUser.id,
+      eventId: eventPrimary.id,
+      tiers: [{ tier: tierA1, status: TicketStatus.USED }],
+    });
+    await insertOrderWithTicket({
+      orderCode: `E2E-ORD3-${runTag}`,
+      userId: customer1.id,
+      eventId: eventNoUsed.id,
+      tiers: [{ tier: tierC1, status: TicketStatus.VALID }],
+    });
+    await insertOrderWithTicket({
+      orderCode: `E2E-ORD4-${runTag}`,
+      userId: customer2.id,
+      eventId: eventPrimary.id,
+      tiers: [{ tier: tierA1, status: TicketStatus.USED }],
+    });
+    await insertOrderWithTicket({
+      orderCode: `E2E-ORD5-${runTag}`,
+      userId: customer2.id,
+      eventId: eventSecondary.id,
+      tiers: [{ tier: tierB1, status: TicketStatus.USED }],
+    });
+
+    [adminToken, orgToken, customer1Token, customer2Token] = await Promise.all([
+      signToken(adminUser),
+      signToken(orgUser),
+      signToken(customer1),
+      signToken(customer2),
+    ]);
   });
 
   afterAll(async () => {
-    if (complaintRepo && createdComplaintIds.length > 0) {
-      await complaintRepo.delete(createdComplaintIds);
+    if (complaintRepo) {
+      if (createdComplaintIds.length > 0) {
+        await complaintRepo.delete(createdComplaintIds);
+      }
+      if (createdUserIds.length > 0) {
+        await complaintRepo.delete({ userId: In(createdUserIds) });
+      }
     }
-    if (userRepo && seededSessionUserIds.length > 0) {
-      await userRepo.update(seededSessionUserIds, { refreshTokenHash: null });
+    if (ticketRepo && createdTicketIds.length > 0) {
+      await ticketRepo.delete(createdTicketIds);
+    }
+    if (orderItemRepo && createdOrderIds.length > 0) {
+      await orderItemRepo.delete({ orderId: In(createdOrderIds) });
+    }
+    if (dataSource && createdOrderIds.length > 0) {
+      const placeholders = createdOrderIds.map(() => '?').join(', ');
+      await dataSource.query(
+        `DELETE FROM orders WHERE id IN (${placeholders})`,
+        createdOrderIds,
+      );
+    }
+    if (tierRepo && createdTierIds.length > 0) {
+      await tierRepo.delete(createdTierIds);
+    }
+    if (eventRepo && createdEventIds.length > 0) {
+      await eventRepo.delete(createdEventIds);
+    }
+    if (categoryRepo && createdCategoryId !== null) {
+      await categoryRepo.delete(createdCategoryId);
+    }
+    if (userRepo && createdUserIds.length > 0) {
+      await userRepo.delete(createdUserIds);
     }
     if (app) {
       await app.close();
     }
   });
 
-  it('enforces authentication and role-based access across Customer, Organizer, and Admin endpoints', async () => {
+  it('enforces authentication, role-based access, and absence of Organizer complaint endpoints', async () => {
     await request(app.getHttpServer())
       .get('/complaints/my/events')
       .expect(401);
-    await request(app.getHttpServer()).get('/organizer/complaints').expect(401);
     await request(app.getHttpServer()).get('/admin/complaints').expect(401);
 
     await request(app.getHttpServer())
       .get('/organizer/complaints')
-      .set('Authorization', `Bearer ${customer1Token}`)
-      .expect(403);
+      .set('Authorization', `Bearer ${orgToken}`)
+      .expect(404);
     await request(app.getHttpServer())
       .get('/admin/complaints')
       .set('Authorization', `Bearer ${customer1Token}`)
       .expect(403);
     await request(app.getHttpServer())
       .get('/admin/complaints')
-      .set('Authorization', `Bearer ${org2Token}`)
+      .set('Authorization', `Bearer ${orgToken}`)
       .expect(403);
   });
 
-  it('runs the full E2E lifecycle: Customer create/update -> Organizer 3-status filter -> Admin PROCESSING -> Customer lock -> Admin RESOLVED', async () => {
-    // 1. Self-complaint blocked for Organizer on their own event (org2 owns eventId=2)
-    const org2EventsRes = await request(app.getHttpServer())
+  it(
+    'runs the full E2E lifecycle: Customer create/update -> Admin PROCESSING -> Customer lock -> Admin RESOLVED -> delete PENDING',
+    async () => {
+    // 1. Self-complaint blocked for Organizer on their own event
+    const orgEventsRes = await request(app.getHttpServer())
       .get('/complaints/my/events?page=1&perPage=20')
-      .set('Authorization', `Bearer ${org2Token}`)
+      .set('Authorization', `Bearer ${orgToken}`)
       .expect(200);
-    const org2EventsBody = org2EventsRes.body as {
+    const orgEventsBody = orgEventsRes.body as {
       data: TestCustomerEventItem[];
     };
-    expect(org2EventsBody.data.some((item) => item.eventId === 2)).toBe(false);
+    expect(
+      orgEventsBody.data.some((item) => item.eventId === primaryEventId),
+    ).toBe(false);
 
     await request(app.getHttpServer())
-      .get('/complaints/my/events/2')
-      .set('Authorization', `Bearer ${org2Token}`)
+      .get(`/complaints/my/events/${primaryEventId}`)
+      .set('Authorization', `Bearer ${orgToken}`)
       .expect(403);
 
-    // 2. Customer without USED ticket on event 4 is forbidden (403)
+    // 2. Customer without USED ticket on eventNoUsed is forbidden (403)
     await request(app.getHttpServer())
-      .get('/complaints/my/events/4')
+      .get(`/complaints/my/events/${noUsedEventId}`)
       .set('Authorization', `Bearer ${customer1Token}`)
       .expect(403);
 
     // 3. Customer eligible list supports categoryId filter & pagination
     const customerListRes = await request(app.getHttpServer())
-      .get('/complaints/my/events?page=1&perPage=5&categoryId=2')
+      .get(
+        `/complaints/my/events?page=1&perPage=5&categoryId=${createdCategoryId}`,
+      )
       .set('Authorization', `Bearer ${customer1Token}`)
       .expect(200);
     const customerListBody = customerListRes.body as {
@@ -201,15 +470,16 @@ describe('Complaints 3-party workflow (e2e)', () => {
       meta: TestResponseMeta;
     };
     expect(customerListBody.meta.page).toBe(1);
-    expect(customerListBody.data.some((item) => item.eventId === 2)).toBe(true);
+    expect(
+      customerListBody.data.some((item) => item.eventId === primaryEventId),
+    ).toBe(true);
 
-    // 4. Rejects legacy rating/images fields & invalid target/tiers (400)
+    // 4. Rejects legacy rating/target fields & unused tiers (400)
     await request(app.getHttpServer())
       .post('/complaints')
       .set('Authorization', `Bearer ${customer1Token}`)
       .send({
-        eventId: 2,
-        target: ComplaintTarget.ADMIN,
+        eventId: primaryEventId,
         title: 'Sai schema cũ',
         content: 'Nội dung kiểm tra ValidationPipe.',
         rating: 5,
@@ -220,82 +490,58 @@ describe('Complaints 3-party workflow (e2e)', () => {
       .post('/complaints')
       .set('Authorization', `Bearer ${customer1Token}`)
       .send({
-        eventId: 2,
-        target: ComplaintTarget.ADMIN,
-        title: 'Thiếu quyền hạng vé',
-        content: 'Nội dung kiểm tra chọn hạng vé.',
-        selectedTierIds: [1],
+        eventId: primaryEventId,
+        target: 'ORGANIZER',
+        title: 'Truyền thừa target cũ',
+        content: 'Nội dung kiểm tra ValidationPipe.',
       })
       .expect(400);
 
-    // 5. Customer1 creates BOTH an ORGANIZER complaint AND an ADMIN complaint on Event 2
-    const createOrgRes = await request(app.getHttpServer())
+    await request(app.getHttpServer())
       .post('/complaints')
       .set('Authorization', `Bearer ${customer1Token}`)
       .send({
-        eventId: 2,
-        target: ComplaintTarget.ORGANIZER,
-        title: 'E2E Ghế ngồi khu Workshop bị hư',
-        content: 'Ghế bị lung lay và khu vực ngồi có mùi ẩm mốc.',
-        selectedTierIds: [4],
-        imageUrl: 'https://example.com/e2e-seat.jpg',
+        eventId: primaryEventId,
+        title: 'Thiếu quyền hạng vé',
+        content: 'Nội dung kiểm tra chọn hạng vé.',
+        selectedTierIds: [unusedTierId],
       })
-      .expect(201);
+      .expect(400);
 
-    const orgComplaint = (
-      createOrgRes.body as { complaint: TestCustomerComplaint }
-    ).complaint;
-    createdComplaintIds.push(orgComplaint.id);
-    expect(orgComplaint.target).toBe(ComplaintTarget.ORGANIZER);
-
-    const createAdminRes = await request(app.getHttpServer())
+    // 5. Customer1 creates 1 complaint on primaryEvent
+    const createRes = await request(app.getHttpServer())
       .post('/complaints')
       .set('Authorization', `Bearer ${customer1Token}`)
       .send({
-        eventId: 2,
-        target: ComplaintTarget.ADMIN,
+        eventId: primaryEventId,
         title: 'E2E Check-in khu vực Workshop chậm',
         content: 'Xếp hàng 45 phút chưa vào được hội trường chính.',
-        selectedTierIds: [4],
+        selectedTierIds: [primaryTier1Id],
         imageUrl: 'https://example.com/e2e-proof.jpg',
       })
       .expect(201);
 
     const createdComplaint = (
-      createAdminRes.body as { complaint: TestCustomerComplaint }
+      createRes.body as { complaint: TestCustomerComplaint }
     ).complaint;
     createdComplaintIds.push(createdComplaint.id);
 
-    expect(createdComplaint.target).toBe(ComplaintTarget.ADMIN);
     expect(createdComplaint.status).toBe(ComplaintStatus.PENDING);
     expect(createdComplaint.attendedTiers).toEqual([
-      { tierId: 4, tierName: 'Standard Pass' },
+      { tierId: primaryTier1Id, tierName: 'Standard Pass' },
     ]);
     expect(createdComplaint.imageUrl).toBe('https://example.com/e2e-proof.jpg');
     expect(createdComplaint.canEdit).toBe(true);
 
-    // 6. Duplicate complaint on same (eventId, target) blocked (409)
+    // 6. Duplicate complaint on same eventId blocked (409)
     await request(app.getHttpServer())
       .post('/complaints')
       .set('Authorization', `Bearer ${customer1Token}`)
       .send({
-        eventId: 2,
-        target: ComplaintTarget.ADMIN,
+        eventId: primaryEventId,
         title: 'Khiếu nại trùng',
         content: 'Gửi lần thứ 2 cho cùng một sự kiện.',
-        selectedTierIds: [4],
-      })
-      .expect(409);
-
-    await request(app.getHttpServer())
-      .post('/complaints')
-      .set('Authorization', `Bearer ${customer1Token}`)
-      .send({
-        eventId: 2,
-        target: ComplaintTarget.ORGANIZER,
-        title: 'Khiếu nại BTC trùng',
-        content: 'Gửi lần thứ 2 cho cùng Nhà tổ chức.',
-        selectedTierIds: [4],
+        selectedTierIds: [primaryTier1Id],
       })
       .expect(409);
 
@@ -306,14 +552,14 @@ describe('Complaints 3-party workflow (e2e)', () => {
       .send({ title: 'Sửa trộm đơn' })
       .expect(403);
 
-    // 8. Customer1 updates ADMIN complaint title, clears imageUrl (null), and updates snapshot to 2 tiers
+    // 8. Customer1 updates complaint title, clears imageUrl (null), and updates snapshot to 2 tiers
     const patchRes = await request(app.getHttpServer())
       .patch(`/complaints/${createdComplaint.id}`)
       .set('Authorization', `Bearer ${customer1Token}`)
       .send({
         title: 'E2E Đã cập nhật khiếu nại',
         imageUrl: null,
-        selectedTierIds: [4, 5],
+        selectedTierIds: [primaryTier1Id, primaryTier2Id],
       })
       .expect(200);
     const updatedComplaint = (
@@ -325,111 +571,7 @@ describe('Complaints 3-party workflow (e2e)', () => {
       'Pro Builder',
     ]);
 
-    // 9. Strict channel isolation + Organizer inline reply flow
-    // 9a. Organizer (org2) sees ONLY ORGANIZER complaint (NOT ADMIN complaint), org1 sees none
-    const orgForeignRes = await request(app.getHttpServer())
-      .get('/organizer/complaints?categoryId=2')
-      .set('Authorization', `Bearer ${org1Token}`)
-      .expect(200);
-    const orgForeignBody = orgForeignRes.body as TestOrganizerResponse;
-    expect(orgForeignBody.data.some((item) => item.eventId === 2)).toBe(false);
-
-    const orgWrongCategoryRes = await request(app.getHttpServer())
-      .get('/organizer/complaints?page=1&perPage=10&categoryId=9999')
-      .set('Authorization', `Bearer ${org2Token}`)
-      .expect(200);
-    expect((orgWrongCategoryRes.body as TestOrganizerResponse).data).toEqual(
-      [],
-    );
-
-    const orgPendingRes = await request(app.getHttpServer())
-      .get(
-        '/organizer/complaints?page=1&perPage=10&categoryId=2&handlingStatus=pending',
-      )
-      .set('Authorization', `Bearer ${org2Token}`)
-      .expect(200);
-    const orgPendingBody = orgPendingRes.body as TestOrganizerResponse;
-    expect(
-      orgPendingBody.data.some((item) => item.id === orgComplaint.id),
-    ).toBe(true);
-    expect(
-      orgPendingBody.data.some((item) => item.id === createdComplaint.id),
-    ).toBe(false);
-    const foundOrgPending = orgPendingBody.data.find(
-      (item) => item.id === orgComplaint.id,
-    );
-    expect(foundOrgPending?.status).toBe(ComplaintStatus.PENDING);
-    expect(foundOrgPending?.complainer?.email).toBeUndefined();
-
-    // 9b. Admin cannot view or handle ORGANIZER complaint (404 strict isolation)
-    await request(app.getHttpServer())
-      .get(`/admin/complaints/${orgComplaint.id}`)
-      .set('Authorization', `Bearer ${adminToken}`)
-      .expect(404);
-    await request(app.getHttpServer())
-      .patch(`/admin/complaints/${orgComplaint.id}/handle`)
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({ status: ComplaintStatus.RESOLVED, adminReply: 'Can thiệp chéo' })
-      .expect(404);
-
-    // 9c. Organizer cannot reply to ADMIN complaint (404) or foreign organizer's complaint (403)
-    await request(app.getHttpServer())
-      .patch(`/organizer/complaints/${createdComplaint.id}/reply`)
-      .set('Authorization', `Bearer ${org2Token}`)
-      .send({ reply: 'BTC trả lời chéo đơn Admin' })
-      .expect(404);
-
-    await request(app.getHttpServer())
-      .patch(`/organizer/complaints/${orgComplaint.id}/reply`)
-      .set('Authorization', `Bearer ${org1Token}`)
-      .send({ reply: 'BTC khác trả lời' })
-      .expect(403);
-
-    // 9d. Organizer replies to ORGANIZER complaint -> RESOLVED + locks both Customer and Organizer edits
-    await request(app.getHttpServer())
-      .patch(`/organizer/complaints/${orgComplaint.id}/reply`)
-      .set('Authorization', `Bearer ${org2Token}`)
-      .send({ reply: '   ' })
-      .expect(400);
-
-    const orgReplyRes = await request(app.getHttpServer())
-      .patch(`/organizer/complaints/${orgComplaint.id}/reply`)
-      .set('Authorization', `Bearer ${org2Token}`)
-      .send({ reply: 'BTC đã thay ghế mới và xử lý mùi khu Workshop.' })
-      .expect(200);
-    const repliedOrgBody = orgReplyRes.body as {
-      complaint: { status: ComplaintStatus; organizerReply: string | null };
-    };
-    expect(repliedOrgBody.complaint.status).toBe(ComplaintStatus.RESOLVED);
-    expect(repliedOrgBody.complaint.organizerReply).toBe(
-      'BTC đã thay ghế mới và xử lý mùi khu Workshop.',
-    );
-
-    // Re-reply after RESOLVED is blocked (400), Customer edits locked (403)
-    await request(app.getHttpServer())
-      .patch(`/organizer/complaints/${orgComplaint.id}/reply`)
-      .set('Authorization', `Bearer ${org2Token}`)
-      .send({ reply: 'Sửa lại phản hồi' })
-      .expect(400);
-    await request(app.getHttpServer())
-      .patch(`/complaints/${orgComplaint.id}`)
-      .set('Authorization', `Bearer ${customer1Token}`)
-      .send({ title: 'Sửa sau khi BTC phản hồi' })
-      .expect(403);
-
-    const orgResolvedRes = await request(app.getHttpServer())
-      .get(
-        '/organizer/complaints?page=1&perPage=10&categoryId=2&handlingStatus=resolved',
-      )
-      .set('Authorization', `Bearer ${org2Token}`)
-      .expect(200);
-    expect(
-      (orgResolvedRes.body as TestOrganizerResponse).data.some(
-        (item) => item.id === orgComplaint.id,
-      ),
-    ).toBe(true);
-
-    // 10. Admin detail endpoint (ADMIN channel only) + move complaint to PROCESSING -> Customer ADMIN tab locks
+    // 9. Admin detail endpoint + move complaint to PROCESSING -> Customer complaint locks
     const adminDetailRes = await request(app.getHttpServer())
       .get(`/admin/complaints/${createdComplaint.id}`)
       .set('Authorization', `Bearer ${adminToken}`)
@@ -442,8 +584,8 @@ describe('Complaints 3-party workflow (e2e)', () => {
       };
     };
     expect(adminDetailBody.id).toBe(createdComplaint.id);
-    expect(adminDetailBody.complainer?.email).toBe('customer1@gmail.com');
-    expect(adminDetailBody.event?.organizer?.email).toBe('org2@gmail.com');
+    expect(adminDetailBody.complainer?.email).toBe(customer1Email);
+    expect(adminDetailBody.event?.organizer?.email).toBe(orgEmail);
 
     await request(app.getHttpServer())
       .patch(`/admin/complaints/${createdComplaint.id}/handle`)
@@ -465,22 +607,17 @@ describe('Complaints 3-party workflow (e2e)', () => {
       .expect(400);
 
     const cusProcessingRes = await request(app.getHttpServer())
-      .get('/complaints/my/events/2')
+      .get(`/complaints/my/events/${primaryEventId}`)
       .set('Authorization', `Bearer ${customer1Token}`)
       .expect(200);
     const cusProcessingItem = cusProcessingRes.body as TestCustomerEventItem;
-    expect(cusProcessingItem.organizerComplaint?.status).toBe(
-      ComplaintStatus.RESOLVED,
-    );
-    expect(cusProcessingItem.organizerComplaint?.organizerReply).toBe(
-      'BTC đã thay ghế mới và xử lý mùi khu Workshop.',
-    );
-    expect(cusProcessingItem.adminComplaint?.status).toBe(
+    expect(cusProcessingItem.hasComplaint).toBe(true);
+    expect(cusProcessingItem.complaint?.status).toBe(
       ComplaintStatus.PROCESSING,
     );
-    expect(cusProcessingItem.adminComplaint?.isLocked).toBe(true);
-    expect(cusProcessingItem.adminComplaint?.canEdit).toBe(false);
-    expect(cusProcessingItem.adminComplaint?.canDelete).toBe(false);
+    expect(cusProcessingItem.complaint?.isLocked).toBe(true);
+    expect(cusProcessingItem.complaint?.canEdit).toBe(false);
+    expect(cusProcessingItem.complaint?.canDelete).toBe(false);
 
     await request(app.getHttpServer())
       .patch(`/complaints/${createdComplaint.id}`)
@@ -492,7 +629,7 @@ describe('Complaints 3-party workflow (e2e)', () => {
       .set('Authorization', `Bearer ${customer1Token}`)
       .expect(403);
 
-    // 11. Admin RESOLVED requires non-empty adminReply (400)
+    // 10. Admin RESOLVED requires non-empty adminReply (400)
     await request(app.getHttpServer())
       .patch(`/admin/complaints/${createdComplaint.id}/handle`)
       .set('Authorization', `Bearer ${adminToken}`)
@@ -502,7 +639,7 @@ describe('Complaints 3-party workflow (e2e)', () => {
       })
       .expect(400);
 
-    // 12. Admin resolves -> Customer sees adminReply, Admin list excludes ORGANIZER complaint, RESOLVED immutable
+    // 11. Admin resolves -> Customer sees adminReply, RESOLVED immutable
     const adminResolveRes = await request(app.getHttpServer())
       .patch(`/admin/complaints/${createdComplaint.id}/handle`)
       .set('Authorization', `Bearer ${adminToken}`)
@@ -549,7 +686,6 @@ describe('Complaints 3-party workflow (e2e)', () => {
       };
       data: Array<{
         id: number;
-        target: ComplaintTarget;
         status: ComplaintStatus;
         adminReply: string | null;
         complainer?: { email?: string };
@@ -558,43 +694,36 @@ describe('Complaints 3-party workflow (e2e)', () => {
     };
     expect(adminListBody.summary.totalComplaints).toBeGreaterThanOrEqual(1);
     expect(adminListBody.summary.resolvedCount).toBeGreaterThanOrEqual(1);
-    expect(
-      adminListBody.data.some((item) => item.id === orgComplaint.id),
-    ).toBe(false);
     const foundAdmin = adminListBody.data.find(
       (item) => item.id === createdComplaint.id,
     );
-    expect(foundAdmin?.target).toBe(ComplaintTarget.ADMIN);
     expect(foundAdmin?.status).toBe(ComplaintStatus.RESOLVED);
     expect(foundAdmin?.adminReply).toBe(
       'Đã phối hợp cùng BTC hoàn 100% giá trị vé.',
     );
-    expect(foundAdmin?.complainer?.email).toBe('customer1@gmail.com');
+    expect(foundAdmin?.complainer?.email).toBe(customer1Email);
     expect(foundAdmin?.handler?.fullName).toBeDefined();
 
     const cusResolvedRes = await request(app.getHttpServer())
-      .get('/complaints/my/events/2')
+      .get(`/complaints/my/events/${primaryEventId}`)
       .set('Authorization', `Bearer ${customer1Token}`)
       .expect(200);
     const cusResolvedItem = cusResolvedRes.body as TestCustomerEventItem;
-    expect(cusResolvedItem.adminComplaint?.status).toBe(
-      ComplaintStatus.RESOLVED,
-    );
-    expect(cusResolvedItem.adminComplaint?.adminReply).toBe(
+    expect(cusResolvedItem.complaint?.status).toBe(ComplaintStatus.RESOLVED);
+    expect(cusResolvedItem.complaint?.adminReply).toBe(
       'Đã phối hợp cùng BTC hoàn 100% giá trị vé.',
     );
-    expect(cusResolvedItem.adminComplaint?.isLocked).toBe(true);
+    expect(cusResolvedItem.complaint?.isLocked).toBe(true);
 
-    // 13. Admin direct resolve from PENDING + Customer delete while PENDING
+    // 12. Admin direct resolve from PENDING + Customer delete while PENDING
     const tempCreateRes = await request(app.getHttpServer())
       .post('/complaints')
       .set('Authorization', `Bearer ${customer2Token}`)
       .send({
-        eventId: 2,
-        target: ComplaintTarget.ADMIN,
+        eventId: primaryEventId,
         title: 'E2E Test chốt trực tiếp / xóa khi PENDING',
         content: 'Nội dung kiểm tra luồng chốt thẳng hoặc xóa đơn khiếu nại.',
-        selectedTierIds: [4],
+        selectedTierIds: [primaryTier1Id],
       })
       .expect(201);
     const tempId = (tempCreateRes.body as { complaint: { id: number } })
@@ -614,17 +743,15 @@ describe('Complaints 3-party workflow (e2e)', () => {
         .complaint.status,
     ).toBe(ComplaintStatus.RESOLVED);
 
-    // Delete flow verified via fresh complaint on Event 3 for customer2
-    await complaintRepo.delete({ userId: 6, eventId: 3 });
+    // Delete flow verified via fresh complaint on secondaryEvent for customer2
     const delCreateRes = await request(app.getHttpServer())
       .post('/complaints')
       .set('Authorization', `Bearer ${customer2Token}`)
       .send({
-        eventId: 3,
-        target: ComplaintTarget.ORGANIZER,
+        eventId: secondaryEventId,
         title: 'E2E Test xóa khi PENDING',
         content: 'Nội dung kiểm tra xóa đơn PENDING.',
-        selectedTierIds: [8],
+        selectedTierIds: [secondaryTierId],
       })
       .expect(201);
     const delId = (delCreateRes.body as { complaint: { id: number } })
@@ -637,14 +764,14 @@ describe('Complaints 3-party workflow (e2e)', () => {
       .expect(200);
 
     const afterDeleteRes = await request(app.getHttpServer())
-      .get('/complaints/my/events/3')
+      .get(`/complaints/my/events/${secondaryEventId}`)
       .set('Authorization', `Bearer ${customer2Token}`)
       .expect(200);
-    expect(
-      (afterDeleteRes.body as TestCustomerEventItem).hasOrganizerComplaint,
-    ).toBe(false);
-    expect(
-      (afterDeleteRes.body as TestCustomerEventItem).hasAdminComplaint,
-    ).toBe(false);
-  });
+    expect((afterDeleteRes.body as TestCustomerEventItem).hasComplaint).toBe(
+      false,
+    );
+    expect((afterDeleteRes.body as TestCustomerEventItem).complaint).toBeNull();
+  },
+    30_000,
+  );
 });

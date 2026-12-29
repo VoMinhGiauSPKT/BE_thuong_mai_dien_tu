@@ -19,10 +19,16 @@ import { GetAdminOrdersQueryDto } from './dto/get-admin-orders-query.dto.js';
 import { GetOrdersQueryDto } from './dto/get-orders-query.dto.js';
 import { SepayWebhookDto } from './dto/sepay-webhook.dto.js';
 import { OrdersService } from './orders.service.js';
+import { OrderPaymentService } from './services/order-payment.service.js';
+import { OrderQueryService } from './services/order-query.service.js';
 
 @Controller('orders')
 export class OrdersController {
-  constructor(private readonly ordersService: OrdersService) {}
+  constructor(
+    private readonly ordersService: OrdersService,
+    private readonly orderPaymentService: OrderPaymentService,
+    private readonly orderQueryService: OrderQueryService,
+  ) {}
 
   @Post()
   createOrder(
@@ -37,7 +43,7 @@ export class OrdersController {
     @CurrentUser() currentUser: JwtPayload,
     @Query() query: GetOrdersQueryDto,
   ) {
-    return this.ordersService.getMyOrders(currentUser.sub, query);
+    return this.orderQueryService.getMyOrders(currentUser.sub, query);
   }
 
   @Get(':orderCode/payment-info')
@@ -45,7 +51,7 @@ export class OrdersController {
     @Param('orderCode') orderCode: string,
     @CurrentUser() currentUser: JwtPayload,
   ) {
-    return this.ordersService.getPaymentInfo(orderCode, currentUser.sub);
+    return this.orderPaymentService.getPaymentInfo(orderCode, currentUser.sub);
   }
 
   @Post(':orderCode/pay-mock')
@@ -53,7 +59,7 @@ export class OrdersController {
     @Param('orderCode') orderCode: string,
     @CurrentUser() currentUser: JwtPayload,
   ) {
-    return this.ordersService.payMockOrder(orderCode, currentUser.sub);
+    return this.orderPaymentService.payMockOrder(orderCode, currentUser.sub);
   }
 
   @Post(':orderCode/cancel')
@@ -69,7 +75,7 @@ export class OrdersController {
     @Param('orderCode') orderCode: string,
     @CurrentUser() currentUser: JwtPayload,
   ) {
-    return this.ordersService.getOrderByCode(
+    return this.orderQueryService.getOrderByCode(
       orderCode,
       currentUser.sub,
       currentUser.role,
@@ -79,7 +85,7 @@ export class OrdersController {
 
 @Controller('organizer/events')
 export class OrganizerOrdersController {
-  constructor(private readonly ordersService: OrdersService) {}
+  constructor(private readonly orderQueryService: OrderQueryService) {}
 
   @Roles(UserRole.ORGANIZER)
   @Get(':eventId/orders')
@@ -88,7 +94,7 @@ export class OrganizerOrdersController {
     @CurrentUser() currentUser: JwtPayload,
     @Query() query: GetOrdersQueryDto,
   ) {
-    return this.ordersService.getOrganizerEventOrders(
+    return this.orderQueryService.getOrganizerEventOrders(
       eventId,
       currentUser.sub,
       query,
@@ -98,18 +104,18 @@ export class OrganizerOrdersController {
 
 @Controller('admin/orders')
 export class AdminOrdersController {
-  constructor(private readonly ordersService: OrdersService) {}
+  constructor(private readonly orderQueryService: OrderQueryService) {}
 
   @Roles(UserRole.ADMIN)
   @Get()
   getAdminOrders(@Query() query: GetAdminOrdersQueryDto) {
-    return this.ordersService.getAdminOrders(query);
+    return this.orderQueryService.getAdminOrders(query);
   }
 }
 
 @Controller('payments')
 export class PaymentsController {
-  constructor(private readonly ordersService: OrdersService) {}
+  constructor(private readonly orderPaymentService: OrderPaymentService) {}
 
   @Public()
   @HttpCode(200)
@@ -118,6 +124,6 @@ export class PaymentsController {
     @Headers('authorization') authHeader: string | undefined,
     @Body() dto: SepayWebhookDto,
   ) {
-    return this.ordersService.handleSepayWebhook(authHeader, dto);
+    return this.orderPaymentService.handleSepayWebhook(authHeader, dto);
   }
 }

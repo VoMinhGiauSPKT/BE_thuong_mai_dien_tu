@@ -11,7 +11,6 @@ import { TicketStatus } from '../tickets/enums/ticket-status.enum.js';
 import { ComplaintsService } from './complaints.service.js';
 import { CreateComplaintDto } from './dto/create-complaint.dto.js';
 import { ComplaintStatus } from './enums/complaint-status.enum.js';
-import { ComplaintTarget } from './enums/complaint-target.enum.js';
 
 function createTicketQueryBuilderMock(rows: unknown[]) {
   return {
@@ -98,7 +97,6 @@ describe('ComplaintsService', () => {
     const valid = await pipe.transform(
       {
         eventId: 10,
-        target: ComplaintTarget.ORGANIZER,
         title: 'Âm thanh khu vực sân khấu bị rè',
         content: 'Hệ thống loa ở khu VIP bị ngắt quãng khoảng 15 phút đầu.',
         selectedTierIds: [101],
@@ -109,7 +107,6 @@ describe('ComplaintsService', () => {
 
     expect(valid).toMatchObject({
       eventId: 10,
-      target: ComplaintTarget.ORGANIZER,
       selectedTierIds: [101],
       imageUrl: 'https://res.cloudinary.com/demo/image/upload/proof.jpg',
     });
@@ -118,8 +115,8 @@ describe('ComplaintsService', () => {
       pipe.transform(
         {
           eventId: 10,
-          target: 'BOTH',
-          title: 'Sai đối tượng tiếp nhận',
+          target: 'ORGANIZER',
+          title: 'Truyền thừa trường target đã bỏ',
           content: 'Nội dung hợp lệ ít nhất 10 ký tự.',
         },
         { type: 'body', metatype: CreateComplaintDto },
@@ -130,7 +127,6 @@ describe('ComplaintsService', () => {
       pipe.transform(
         {
           eventId: 10,
-          target: ComplaintTarget.ADMIN,
           title: 'Khiếu nại có thêm rating',
           content: 'Nội dung hợp lệ ít nhất 10 ký tự.',
           rating: 5,
@@ -143,7 +139,6 @@ describe('ComplaintsService', () => {
       pipe.transform(
         {
           eventId: 10,
-          target: ComplaintTarget.ADMIN,
           title: 'Khiếu nại gửi mảng nhiều ảnh',
           content: 'Nội dung hợp lệ ít nhất 10 ký tự.',
           images: ['https://example.com/1.jpg'],
@@ -153,7 +148,7 @@ describe('ComplaintsService', () => {
     ).rejects.toThrow(BadRequestException);
   });
 
-  it('filters customer events by categoryId + search with pagination and attaches both ORGANIZER & ADMIN complaints', async () => {
+  it('filters customer events by categoryId + search with pagination and attaches single complaint per event', async () => {
     const eventA = makeEvent({ id: 10, title: 'Giải chạy A', categoryId: 2 });
     const eventB = makeEvent({ id: 20, title: 'Giải chạy B', categoryId: 2 });
     const ticketQb = createTicketQueryBuilderMock([
@@ -177,13 +172,10 @@ describe('ComplaintsService', () => {
       id: 7,
       userId: 5,
       eventId: 10,
-      target: ComplaintTarget.ORGANIZER,
-      title: 'Ghế ngồi khu A bị hư',
-      content: 'Ghế số 12 lỏng ốc và bốc mùi ẩm mốc.',
+      title: 'Thiếu nước trạm tiếp sức',
+      content: 'Ban tổ chức không chuẩn bị đủ nước.',
       imageUrl: 'https://res.cloudinary.com/demo/image/upload/water.jpg',
       status: ComplaintStatus.PENDING,
-      organizerReply: null,
-      organizerRepliedAt: null,
       adminReply: null,
       adminRepliedAt: null,
       handledAt: null,
@@ -195,20 +187,10 @@ describe('ComplaintsService', () => {
       ],
     };
 
-    const adminComplaint = {
-      ...existingComplaint,
-      id: 8,
-      target: ComplaintTarget.ADMIN,
-      title: 'Yêu cầu kiểm tra hoàn phí',
-      status: ComplaintStatus.RESOLVED,
-      adminReply: 'Đã hỗ trợ xử lý.',
-      adminRepliedAt: new Date('2026-12-04T10:00:00Z'),
-    };
-
     const complaintRepo = {
       createQueryBuilder: vi.fn(() =>
         createComplaintQueryBuilderMock({
-          getMany: [existingComplaint, adminComplaint],
+          getMany: [existingComplaint],
         }),
       ),
     };
@@ -237,16 +219,15 @@ describe('ComplaintsService', () => {
     expect(res.meta).toEqual({ total: 2, page: 1, perPage: 1, pageCount: 2 });
     expect(res.data).toHaveLength(1);
     expect(res.data[0].eventId).toBe(10);
-    expect(res.data[0].hasOrganizerComplaint).toBe(true);
-    expect(res.data[0].organizerComplaint?.attendedTiers).toEqual([
+    expect(res.data[0].hasComplaint).toBe(true);
+    expect(res.data[0].complaint?.attendedTiers).toEqual([
       { tierId: 101, tierName: '5KM Fun Run' },
     ]);
-    expect(res.data[0].organizerComplaint?.canEdit).toBe(true);
-    expect(res.data[0].hasAdminComplaint).toBe(true);
-    expect(res.data[0].adminComplaint?.isLocked).toBe(true);
+    expect(res.data[0].complaint?.canEdit).toBe(true);
+    expect(res.data[0].complaint).not.toHaveProperty('target');
   });
 
-  it('creates complaint per target channel and blocks invalid tiers / per-target duplicates / self-complaints', async () => {
+  it('creates complaint and blocks invalid tiers / duplicates / self-complaints', async () => {
     const event = makeEvent();
     const usedRows = [
       makeUsedTicketRow({
@@ -303,14 +284,12 @@ describe('ComplaintsService', () => {
 
     const created = await service.createComplaint(5, {
       eventId: 10,
-      target: ComplaintTarget.ORGANIZER,
-      title: 'Ghế ngồi bị hư và bốc mùi',
-      content: 'Ghế ở hàng đầu bị hỏng đệm và có mùi hôi khó chịu.',
+      title: 'Thiếu nước tại trạm tiếp sức',
+      content: 'Hết nước hoàn toàn ở trạm km số 4 lúc 20h.',
       selectedTierIds: [101],
       imageUrl: 'https://res.cloudinary.com/demo/image/upload/bib.jpg',
     });
 
-    expect(created.complaint.target).toBe(ComplaintTarget.ORGANIZER);
     expect(created.complaint.status).toBe(ComplaintStatus.PENDING);
     expect(created.complaint.attendedTiers).toEqual([
       { tierId: 101, tierName: '5KM Fun Run' },
@@ -319,11 +298,11 @@ describe('ComplaintsService', () => {
     expect(created.complaint.imageUrl).toBe(
       'https://res.cloudinary.com/demo/image/upload/bib.jpg',
     );
+    expect(created.complaint).not.toHaveProperty('target');
 
     await expect(
       service.createComplaint(5, {
         eventId: 10,
-        target: ComplaintTarget.ADMIN,
         title: 'Sai hạng vé',
         content: 'Nội dung đủ 10 ký tự hợp lệ.',
         selectedTierIds: [999],
@@ -335,7 +314,6 @@ describe('ComplaintsService', () => {
     await expect(
       service.createComplaint(5, {
         eventId: 10,
-        target: ComplaintTarget.ORGANIZER,
         title: 'Tự khiếu nại',
         content: 'Nội dung đủ 10 ký tự hợp lệ.',
       }),
@@ -350,13 +328,12 @@ describe('ComplaintsService', () => {
       service.getCustomerComplaintByEvent(5, 10),
     ).rejects.toThrow(ForbiddenException);
 
-    // Duplicate complaint on same target blocked (409)
+    // Duplicate complaint blocked (409)
     eventRepo.findOne.mockResolvedValueOnce(makeEvent({ organizerId: 99 }));
     complaintRepo.findOne.mockResolvedValueOnce({ id: 77 });
     await expect(
       service.createComplaint(5, {
         eventId: 10,
-        target: ComplaintTarget.ORGANIZER,
         title: 'Khiếu nại lần 2',
         content: 'Nội dung đủ 10 ký tự hợp lệ.',
       }),
@@ -468,158 +445,14 @@ describe('ComplaintsService', () => {
     expect(complaintRepo.remove).toHaveBeenCalledTimes(1);
   });
 
-  it('isolates getOrganizerComplaints & replyOrganizerComplaint to ORGANIZER channel (2-state PENDING -> RESOLVED)', async () => {
-    const ownedComplaint = {
-      id: 50,
-      eventId: 10,
-      target: ComplaintTarget.ORGANIZER,
-      title: 'Ghế VIP bị hư',
-      content: 'Ghế lung lay và có mùi ẩm mốc.',
-      imageUrl: null,
-      status: ComplaintStatus.RESOLVED,
-      organizerReply: 'BTC đã đổi ghế mới và vệ sinh lại khu VIP.',
-      organizerRepliedAt: new Date('2026-12-04T09:00:00Z'),
-      adminReply: null,
-      adminRepliedAt: null,
-      handledAt: new Date('2026-12-04T09:00:00Z'),
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      user: { id: 5, fullName: 'Nguyễn Văn A', email: 'secret@example.com' },
-      event: makeEvent({ organizerId: 99, categoryId: 2 }),
-      complaintTicketTiers: [
-        { id: 1, ticketTierId: 101, tierNameSnapshot: '5KM Fun Run' },
-      ],
-    };
-
-    const listQb = createComplaintQueryBuilderMock({
-      getManyAndCount: [[ownedComplaint], 1],
-    });
-
-    const complaintRepo = {
-      createQueryBuilder: vi.fn().mockReturnValueOnce(listQb),
-      save: vi.fn(async (entity: Record<string, unknown>) => entity),
-    };
-
-    const service = new ComplaintsService(
-      complaintRepo as never,
-      {} as never,
-      {} as never,
-      {} as never,
-    );
-
-    const res = await service.getOrganizerComplaints(99, {
-      page: 1,
-      perPage: 10,
-      categoryId: 2,
-      handlingStatus: 'resolved',
-      search: 'VIP',
-    });
-
-    expect(listQb.where).toHaveBeenCalledWith(
-      'event.organizerId = :organizerId',
-      { organizerId: 99 },
-    );
-    expect(listQb.andWhere).toHaveBeenCalledWith(
-      'complaint.target = :organizerTarget',
-      { organizerTarget: ComplaintTarget.ORGANIZER },
-    );
-    expect(listQb.andWhere).toHaveBeenCalledWith(
-      'event.categoryId = :categoryId',
-      { categoryId: 2 },
-    );
-    expect(listQb.andWhere).toHaveBeenCalledWith(
-      'complaint.status = :resolvedStatus',
-      { resolvedStatus: ComplaintStatus.RESOLVED },
-    );
-    expect(res.data[0].target).toBe(ComplaintTarget.ORGANIZER);
-    expect(res.data[0].organizerReply).toBe(
-      'BTC đã đổi ghế mới và vệ sinh lại khu VIP.',
-    );
-    expect(res.data[0]).not.toHaveProperty('adminReply');
-    expect(res.data[0].complainer).toEqual({
-      id: 5,
-      fullName: 'Nguyễn Văn A',
-    });
-    expect(res.data[0].complainer).not.toHaveProperty('email');
-
-    // Missing / ADMIN-channel complaint hidden as NotFound
-    complaintRepo.createQueryBuilder.mockReturnValueOnce(
-      createComplaintQueryBuilderMock({ getOne: null }),
-    );
-    await expect(
-      service.replyOrganizerComplaint(999, 99, { reply: 'Phản hồi thử' }),
-    ).rejects.toThrow(NotFoundException);
-
-    // Foreign organizer forbidden
-    complaintRepo.createQueryBuilder.mockReturnValueOnce(
-      createComplaintQueryBuilderMock({
-        getOne: {
-          ...ownedComplaint,
-          status: ComplaintStatus.PENDING,
-          event: makeEvent({ organizerId: 123 }),
-        },
-      }),
-    );
-    await expect(
-      service.replyOrganizerComplaint(50, 99, { reply: 'Phản hồi thử' }),
-    ).rejects.toThrow(ForbiddenException);
-
-    // Already RESOLVED cannot be edited again by Organizer
-    complaintRepo.createQueryBuilder.mockReturnValueOnce(
-      createComplaintQueryBuilderMock({
-        getOne: {
-          ...ownedComplaint,
-          status: ComplaintStatus.RESOLVED,
-        },
-      }),
-    );
-    await expect(
-      service.replyOrganizerComplaint(50, 99, { reply: 'Sửa lại phản hồi' }),
-    ).rejects.toThrow(BadRequestException);
-
-    // Valid Organizer reply transitions PENDING -> RESOLVED and hides PII
-    const pendingOrgComplaint = {
-      ...ownedComplaint,
-      status: ComplaintStatus.PENDING,
-      organizerReply: null,
-      organizerRepliedAt: null,
-    };
-    complaintRepo.createQueryBuilder
-      .mockReturnValueOnce(
-        createComplaintQueryBuilderMock({ getOne: pendingOrgComplaint }),
-      )
-      .mockReturnValueOnce(
-        createComplaintQueryBuilderMock({
-          getOne: {
-            ...pendingOrgComplaint,
-            status: ComplaintStatus.RESOLVED,
-            organizerReply: 'BTC đã hỗ trợ đổi ghế ngay tại sự kiện.',
-            organizerRepliedAt: new Date(),
-          },
-        }),
-      );
-
-    const replied = await service.replyOrganizerComplaint(50, 99, {
-      reply: 'BTC đã hỗ trợ đổi ghế ngay tại sự kiện.',
-    });
-    expect(replied.complaint.status).toBe(ComplaintStatus.RESOLVED);
-    expect(replied.complaint.organizerReply).toBe(
-      'BTC đã hỗ trợ đổi ghế ngay tại sự kiện.',
-    );
-    expect(replied.complaint.complainer).not.toHaveProperty('email');
-  });
-
   it('validates Admin handleComplaint workflow for PROCESSING and RESOLVED', async () => {
     const ownedComplaint = {
       id: 50,
       eventId: 10,
-      target: ComplaintTarget.ADMIN,
       title: 'Thiếu suất nước',
       content: 'Hết nước giữa chặng.',
       imageUrl: null,
       status: ComplaintStatus.PENDING,
-      organizerReply: null,
-      organizerRepliedAt: null,
       adminReply: null,
       adminRepliedAt: null,
       handledBy: null,
@@ -784,7 +617,6 @@ describe('ComplaintsService', () => {
       getManyAndCount: [[ownedComplaint], 1],
     });
     const adminSummaryQb = {
-      where: vi.fn().mockReturnThis(),
       select: vi.fn().mockReturnThis(),
       addSelect: vi.fn().mockReturnThis(),
       setParameters: vi.fn().mockReturnThis(),
@@ -803,14 +635,6 @@ describe('ComplaintsService', () => {
       page: 1,
       perPage: 10,
     });
-    expect(adminListQb.where).toHaveBeenCalledWith(
-      'complaint.target = :adminTarget',
-      { adminTarget: ComplaintTarget.ADMIN },
-    );
-    expect(adminSummaryQb.where).toHaveBeenCalledWith(
-      'complaint.target = :adminTarget',
-      { adminTarget: ComplaintTarget.ADMIN },
-    );
     expect(adminListRes.summary).toEqual({
       totalComplaints: 5,
       pendingCount: 2,
@@ -818,5 +642,6 @@ describe('ComplaintsService', () => {
       resolvedCount: 2,
     });
     expect(adminListRes.data).toHaveLength(1);
+    expect(adminListRes.data[0]).not.toHaveProperty('target');
   });
 });

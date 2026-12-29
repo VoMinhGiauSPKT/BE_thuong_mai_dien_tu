@@ -17,6 +17,7 @@ import {
   parseOptionalNullableNumber,
   parseOptionalNumber,
   trimString,
+  trimUpperString,
 } from '../../common/utils/transform.util.js';
 import { VoucherDiscountType } from '../enums/voucher-discount-type.enum.js';
 import { VoucherVisibility } from '../enums/voucher-visibility.enum.js';
@@ -27,9 +28,7 @@ import {
 } from '../vouchers.constants.js';
 
 export class CreateVoucherBaseDto {
-  @Transform(({ value }) =>
-    typeof value === 'string' ? value.trim().toUpperCase() : value,
-  )
+  @Transform(trimUpperString)
   @IsString({ message: 'Mã / tiền tố voucher phải là chuỗi' })
   @IsNotEmpty({ message: 'Mã / tiền tố voucher không được để trống' })
   @Matches(VOUCHER_CODE_REGEX, {

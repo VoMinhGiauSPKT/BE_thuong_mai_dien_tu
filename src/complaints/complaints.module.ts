@@ -6,7 +6,6 @@ import { UploadsModule } from '../uploads/uploads.module.js';
 import {
   AdminComplaintsController,
   MyComplaintsController,
-  OrganizerComplaintsController,
 } from './complaints.controller.js';
 import { ComplaintsService } from './complaints.service.js';
 import { ComplaintTicketTier } from './entities/complaint-ticket-tier.entity.js';
@@ -22,11 +21,7 @@ import { EventComplaint } from './entities/event-complaint.entity.js';
     ]),
     UploadsModule,
   ],
-  controllers: [
-    MyComplaintsController,
-    OrganizerComplaintsController,
-    AdminComplaintsController,
-  ],
+  controllers: [MyComplaintsController, AdminComplaintsController],
   providers: [ComplaintsService],
 })
 export class ComplaintsModule {}

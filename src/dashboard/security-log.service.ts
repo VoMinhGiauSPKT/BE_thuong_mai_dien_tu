@@ -10,7 +10,7 @@ import {
   SecurityLogSeverity,
 } from './enums/security-event-type.enum.js';
 
-export interface RecordSecurityLogInput {
+interface RecordSecurityLogInput {
   eventType: SecurityEventType;
   severity?: SecurityLogSeverity;
   userId?: number | null;

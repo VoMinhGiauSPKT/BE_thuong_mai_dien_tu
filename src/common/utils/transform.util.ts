@@ -2,9 +2,19 @@ export function trimString({ value }: { value: unknown }) {
   return typeof value === 'string' ? value.trim() : value;
 }
 
+export function trimUpperString({ value }: { value: unknown }) {
+  return typeof value === 'string' ? value.trim().toUpperCase() : value;
+}
+
 export function trimToUndefined({ value }: { value: unknown }) {
   if (typeof value !== 'string') return value;
   const trimmed = value.trim();
+  return trimmed === '' ? undefined : trimmed;
+}
+
+export function trimUpperToUndefined({ value }: { value: unknown }) {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim().toUpperCase();
   return trimmed === '' ? undefined : trimmed;
 }
 

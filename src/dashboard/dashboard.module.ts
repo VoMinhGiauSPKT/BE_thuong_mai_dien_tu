@@ -9,8 +9,9 @@ import {
   AdminDashboardController,
   OrganizerDashboardController,
 } from './dashboard.controller.js';
-import { DashboardService } from './dashboard.service.js';
 import { SecurityLogsModule } from './security-logs.module.js';
+import { AdminDashboardService } from './services/admin-dashboard.service.js';
+import { OrganizerDashboardService } from './services/organizer-dashboard.service.js';
 import { SystemMetricsService } from './system-metrics.service.js';
 
 @Module({
@@ -19,7 +20,11 @@ import { SystemMetricsService } from './system-metrics.service.js';
     SecurityLogsModule,
   ],
   controllers: [AdminDashboardController, OrganizerDashboardController],
-  providers: [DashboardService, SystemMetricsService],
+  providers: [
+    AdminDashboardService,
+    OrganizerDashboardService,
+    SystemMetricsService,
+  ],
   exports: [SystemMetricsService],
 })
 export class DashboardModule {}

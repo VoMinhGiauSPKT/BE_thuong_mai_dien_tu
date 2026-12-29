@@ -27,8 +27,6 @@ import { AdminHandleComplaintDto } from './dto/admin-handle-complaint.dto.js';
 import { CreateComplaintDto } from './dto/create-complaint.dto.js';
 import { GetAdminComplaintsQueryDto } from './dto/get-admin-complaints-query.dto.js';
 import { GetCustomerComplaintsQueryDto } from './dto/get-customer-complaints-query.dto.js';
-import { GetOrganizerComplaintsQueryDto } from './dto/get-organizer-complaints-query.dto.js';
-import { OrganizerReplyComplaintDto } from './dto/organizer-reply-complaint.dto.js';
 import { UpdateComplaintDto } from './dto/update-complaint.dto.js';
 
 @Controller('complaints')
@@ -93,36 +91,6 @@ export class MyComplaintsController {
     @CurrentUser() currentUser: JwtPayload,
   ) {
     return this.complaintsService.deleteMyComplaint(id, currentUser.sub);
-  }
-}
-
-@Roles(UserRole.ORGANIZER)
-@Controller('organizer/complaints')
-export class OrganizerComplaintsController {
-  constructor(private readonly complaintsService: ComplaintsService) {}
-
-  @Get()
-  getOrganizerComplaints(
-    @CurrentUser() currentUser: JwtPayload,
-    @Query() query: GetOrganizerComplaintsQueryDto,
-  ) {
-    return this.complaintsService.getOrganizerComplaints(
-      currentUser.sub,
-      query,
-    );
-  }
-
-  @Patch(':id/reply')
-  replyOrganizerComplaint(
-    @Param('id', ParseIntPipe) id: number,
-    @CurrentUser() currentUser: JwtPayload,
-    @Body() dto: OrganizerReplyComplaintDto,
-  ) {
-    return this.complaintsService.replyOrganizerComplaint(
-      id,
-      currentUser.sub,
-      dto,
-    );
   }
 }
 

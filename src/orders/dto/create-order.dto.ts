@@ -13,7 +13,7 @@ import {
 } from 'class-validator';
 import {
   parseOptionalNumber,
-  trimToUndefined,
+  trimUpperToUndefined,
 } from '../../common/utils/transform.util.js';
 import { MAX_ORDER_ITEMS, MAX_TICKETS_PER_ITEM } from '../orders.constants.js';
 
@@ -48,7 +48,7 @@ export class CreateOrderDto {
   items: CreateOrderItemDto[];
 
   @IsOptional()
-  @Transform(trimToUndefined)
+  @Transform(trimUpperToUndefined)
   @IsString({ message: 'voucherCode phải là chuỗi' })
   @MaxLength(64, { message: 'Mã giảm giá tối đa 64 ký tự' })
   voucherCode?: string;

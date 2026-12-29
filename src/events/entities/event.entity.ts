@@ -83,6 +83,9 @@ export class Event {
   @Column({ type: 'varchar', length: 100 })
   city: string;
 
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  hotline: string | null;
+
   @Column({
     type: 'decimal',
     precision: 10,

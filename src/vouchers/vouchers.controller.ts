@@ -25,175 +25,171 @@ import {
   PreviewVoucherDto,
 } from './dto/preview-voucher.dto.js';
 import { UpdateVoucherDto } from './dto/update-voucher.dto.js';
-import { VouchersService } from './vouchers.service.js';
+import { AdminVouchersService } from './services/admin-vouchers.service.js';
+import { OrganizerVouchersService } from './services/organizer-vouchers.service.js';
+import { VoucherRedemptionService } from './services/voucher-redemption.service.js';
 
-@Controller()
+@Controller('vouchers')
 export class VouchersController {
-  constructor(private readonly vouchersService: VouchersService) {}
-
-  // ==================== PUBLIC / CUSTOMER ====================
+  constructor(
+    private readonly voucherRedemptionService: VoucherRedemptionService,
+  ) {}
 
   @Public()
-  @Get('vouchers/available')
+  @Get('available')
   getAvailableVouchers(@Query() query: GetAvailableVouchersQueryDto) {
-    return this.vouchersService.getAvailableVouchersForEvent(query.eventId);
+    return this.voucherRedemptionService.getAvailableForEvent(query.eventId);
   }
 
   @Roles(UserRole.CUSTOMER, UserRole.ORGANIZER, UserRole.ADMIN)
-  @Get('vouchers/my-available')
+  @Get('my-available')
   getMyAvailableVouchers(
     @CurrentUser() user: JwtPayload,
     @Query() query: GetAvailableVouchersQueryDto,
   ) {
-    return this.vouchersService.getAvailableVouchersForEvent(
+    return this.voucherRedemptionService.getAvailableForEvent(
       query.eventId,
       user.sub,
     );
   }
 
   @Roles(UserRole.CUSTOMER, UserRole.ORGANIZER, UserRole.ADMIN)
-  @Post('vouchers/preview')
+  @Post('preview')
   previewVoucher(
     @CurrentUser() user: JwtPayload,
     @Body() dto: PreviewVoucherDto,
   ) {
-    return this.vouchersService.previewVoucher(dto, user.sub);
+    return this.voucherRedemptionService.preview(dto, user.sub);
   }
+}
 
-  // ==================== ORGANIZER ====================
+@Roles(UserRole.ORGANIZER)
+@Controller('organizer/vouchers')
+export class OrganizerVouchersController {
+  constructor(
+    private readonly organizerVouchersService: OrganizerVouchersService,
+  ) {}
 
-  @Roles(UserRole.ORGANIZER)
-  @Get('organizer/vouchers/events-summary')
+  @Get('events-summary')
   getOrganizerEventsSummary(@CurrentUser() user: JwtPayload) {
-    return this.vouchersService.getOrganizerEventsSummary(user.sub);
+    return this.organizerVouchersService.getEventsSummary(user.sub);
   }
 
-  @Roles(UserRole.ORGANIZER)
-  @Get('organizer/vouchers')
+  @Get()
   getOrganizerVouchers(
     @CurrentUser() user: JwtPayload,
     @Query() query: GetVouchersQueryDto,
   ) {
-    return this.vouchersService.getOrganizerVouchers(user.sub, query);
+    return this.organizerVouchersService.getAll(user.sub, query);
   }
 
-  @Roles(UserRole.ORGANIZER)
-  @Get('organizer/vouchers/:id')
+  @Get(':id')
   getOrganizerVoucherById(
     @CurrentUser() user: JwtPayload,
     @Param('id', ParseIntPipe) id: number,
   ) {
-    return this.vouchersService.getOrganizerVoucherById(user.sub, id);
+    return this.organizerVouchersService.getById(user.sub, id);
   }
 
-  @Roles(UserRole.ORGANIZER)
-  @Get('organizer/vouchers/:id/codes')
+  @Get(':id/codes')
   getOrganizerVoucherCodes(
     @CurrentUser() user: JwtPayload,
     @Param('id', ParseIntPipe) id: number,
     @Query() query: GetVoucherCodesQueryDto,
   ) {
-    return this.vouchersService.getOrganizerVoucherCodes(user.sub, id, query);
+    return this.organizerVouchersService.getCodes(user.sub, id, query);
   }
 
-  @Roles(UserRole.ORGANIZER)
-  @Post('organizer/vouchers')
+  @Post()
   createOrganizerVoucher(
     @CurrentUser() user: JwtPayload,
     @Body() dto: CreateOrganizerVoucherDto,
   ) {
-    return this.vouchersService.createOrganizerVoucher(user.sub, dto);
+    return this.organizerVouchersService.create(user.sub, dto);
   }
 
-  @Roles(UserRole.ORGANIZER)
-  @Patch('organizer/vouchers/:id')
+  @Patch(':id')
   updateOrganizerVoucher(
     @CurrentUser() user: JwtPayload,
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateVoucherDto,
   ) {
-    return this.vouchersService.updateOrganizerVoucher(user.sub, id, dto);
+    return this.organizerVouchersService.update(user.sub, id, dto);
   }
 
-  @Roles(UserRole.ORGANIZER)
-  @Patch('organizer/vouchers/:id/toggle-status')
+  @Patch(':id/toggle-status')
   toggleOrganizerVoucherStatus(
     @CurrentUser() user: JwtPayload,
     @Param('id', ParseIntPipe) id: number,
   ) {
-    return this.vouchersService.toggleOrganizerVoucherStatus(user.sub, id);
+    return this.organizerVouchersService.toggleStatus(user.sub, id);
   }
+}
 
-  // ==================== ADMIN ====================
+@Roles(UserRole.ADMIN)
+@Controller('admin/vouchers')
+export class AdminVouchersController {
+  constructor(private readonly adminVouchersService: AdminVouchersService) {}
 
-  @Roles(UserRole.ADMIN)
-  @Get('admin/vouchers')
+  @Get()
   getAdminVouchers(@Query() query: GetVouchersQueryDto) {
-    return this.vouchersService.getAdminVouchers(query);
+    return this.adminVouchersService.getAll(query);
   }
 
-  @Roles(UserRole.ADMIN)
-  @Get('admin/vouchers/:id')
+  @Get(':id')
   getAdminVoucherById(@Param('id', ParseIntPipe) id: number) {
-    return this.vouchersService.getAdminVoucherById(id);
+    return this.adminVouchersService.getById(id);
   }
 
-  @Roles(UserRole.ADMIN)
-  @Get('admin/vouchers/:id/codes')
+  @Get(':id/codes')
   getAdminVoucherCodes(
     @Param('id', ParseIntPipe) id: number,
     @Query() query: GetVoucherCodesQueryDto,
   ) {
-    return this.vouchersService.getAdminVoucherCodes(id, query);
+    return this.adminVouchersService.getCodes(id, query);
   }
 
-  @Roles(UserRole.ADMIN)
-  @Post('admin/vouchers')
+  @Post()
   createPlatformVoucher(
     @CurrentUser() user: JwtPayload,
     @Body() dto: CreatePlatformVoucherDto,
   ) {
-    return this.vouchersService.createPlatformVoucher(user.sub, dto);
+    return this.adminVouchersService.createPlatform(user.sub, dto);
   }
 
-  @Roles(UserRole.ADMIN)
-  @Patch('admin/vouchers/:id')
+  @Patch(':id')
   updatePlatformVoucher(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateVoucherDto,
   ) {
-    return this.vouchersService.updatePlatformVoucher(id, dto);
+    return this.adminVouchersService.updatePlatform(id, dto);
   }
 
-  @Roles(UserRole.ADMIN)
-  @Patch('admin/vouchers/:id/approve')
+  @Patch(':id/approve')
   approveVoucherByAdmin(@Param('id', ParseIntPipe) id: number) {
-    return this.vouchersService.approveVoucherByAdmin(id);
+    return this.adminVouchersService.approve(id);
   }
 
-  @Roles(UserRole.ADMIN)
-  @Patch('admin/vouchers/:id/reject')
+  @Patch(':id/reject')
   rejectVoucherByAdmin(
     @CurrentUser() user: JwtPayload,
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: LockVoucherDto,
   ) {
-    return this.vouchersService.rejectVoucherByAdmin(user.sub, id, dto);
+    return this.adminVouchersService.reject(user.sub, id, dto);
   }
 
-  @Roles(UserRole.ADMIN)
-  @Patch('admin/vouchers/:id/lock')
+  @Patch(':id/lock')
   lockVoucherByAdmin(
     @CurrentUser() user: JwtPayload,
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: LockVoucherDto,
   ) {
-    return this.vouchersService.lockVoucherByAdmin(user.sub, id, dto);
+    return this.adminVouchersService.lock(user.sub, id, dto);
   }
 
-  @Roles(UserRole.ADMIN)
-  @Patch('admin/vouchers/:id/unlock')
+  @Patch(':id/unlock')
   unlockVoucherByAdmin(@Param('id', ParseIntPipe) id: number) {
-    return this.vouchersService.unlockVoucherByAdmin(id);
+    return this.adminVouchersService.unlock(id);
   }
 }

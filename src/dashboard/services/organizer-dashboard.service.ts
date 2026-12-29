@@ -1,0 +1,292 @@
+import {
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { Event } from '../../events/entities/event.entity.js';
+import { Order } from '../../orders/entities/order.entity.js';
+import { OrderStatus } from '../../orders/enums/order-status.enum.js';
+import { TicketTier } from '../../tickets/entities/ticket-tier.entity.js';
+import { Ticket } from '../../tickets/entities/ticket.entity.js';
+import { TicketStatus } from '../../tickets/enums/ticket-status.enum.js';
+import { DEFAULT_DASHBOARD_DAYS } from '../dashboard.constants.js';
+import { GetOrganizerDashboardQueryDto } from '../dto/get-dashboard-query.dto.js';
+import { buildDateRange, toPercent } from './dashboard-query.util.js';
+
+@Injectable()
+export class OrganizerDashboardService {
+  constructor(
+    @InjectRepository(Event)
+    private readonly eventRepo: Repository<Event>,
+    @InjectRepository(Order)
+    private readonly orderRepo: Repository<Order>,
+    @InjectRepository(Ticket)
+    private readonly ticketRepo: Repository<Ticket>,
+    @InjectRepository(TicketTier)
+    private readonly ticketTierRepo: Repository<TicketTier>,
+  ) {}
+
+  async getOverview(organizerId: number, query: GetOrganizerDashboardQueryDto) {
+    const days = query.days ?? DEFAULT_DASHBOARD_DAYS;
+    const { startDate, labels } = buildDateRange(days);
+
+    if (query.eventId !== undefined) {
+      const target = await this.eventRepo.findOne({
+        where: { id: query.eventId },
+        select: { id: true, organizerId: true },
+      });
+      if (!target) {
+        throw new NotFoundException('Không tìm thấy sự kiện');
+      }
+      if (target.organizerId !== organizerId) {
+        throw new ForbiddenException(
+          'Bạn không có quyền xem thống kê sự kiện này',
+        );
+      }
+    }
+
+    const orderQb = this.orderRepo
+      .createQueryBuilder('order')
+      .innerJoin('order.event', 'event')
+      .where('event.organizerId = :organizerId', { organizerId });
+
+    const eventQb = this.eventRepo
+      .createQueryBuilder('event')
+      .where('event.organizerId = :organizerId', { organizerId });
+
+    const ticketQb = this.ticketRepo
+      .createQueryBuilder('ticket')
+      .innerJoin('ticket.event', 'event')
+      .where('event.organizerId = :organizerId', { organizerId })
+      .andWhere('ticket.status IN (:...sold)', {
+        sold: [TicketStatus.VALID, TicketStatus.USED],
+      });
+
+    const tierQb = this.ticketTierRepo
+      .createQueryBuilder('tier')
+      .innerJoin('tier.event', 'event')
+      .where('event.organizerId = :organizerId', { organizerId });
+
+    if (query.eventId !== undefined) {
+      orderQb.andWhere('order.eventId = :eventId', { eventId: query.eventId });
+      eventQb.andWhere('event.id = :eventId', { eventId: query.eventId });
+      ticketQb.andWhere('ticket.eventId = :eventId', {
+        eventId: query.eventId,
+      });
+      tierQb.andWhere('tier.eventId = :eventId', { eventId: query.eventId });
+    }
+
+    const [
+      ordersAggRaw,
+      viewsRaw,
+      ticketsAggRaw,
+      revenueRows,
+      tierRows,
+      tierRevenueRows,
+      organizerEvents,
+    ] = await Promise.all([
+      orderQb
+        .clone()
+        .andWhere('order.createdAt >= :startDate', { startDate })
+        .select([
+          'COUNT(order.id) AS totalOrdersCreated',
+          `SUM(CASE WHEN order.status = :paid THEN 1 ELSE 0 END) AS paidOrdersCount`,
+          `COALESCE(SUM(CASE WHEN order.status = :paid THEN order.totalAmount ELSE 0 END), 0) AS netRevenue`,
+          `COALESCE(SUM(CASE WHEN order.status = :paid THEN order.platformFee ELSE 0 END), 0) AS platformFee`,
+          `COALESCE(SUM(CASE WHEN order.status = :paid THEN order.organizerNetAmount ELSE 0 END), 0) AS netPayout`,
+        ])
+        .setParameter('paid', OrderStatus.PAID)
+        .getRawOne<Record<string, string>>(),
+
+      eventQb
+        .clone()
+        .select('COALESCE(SUM(event.viewCount), 0)', 'totalViews')
+        .getRawOne<{ totalViews: string }>(),
+
+      ticketQb
+        .select([
+          'COUNT(ticket.id) AS totalTicketsSold',
+          `SUM(CASE WHEN ticket.status = :used THEN 1 ELSE 0 END) AS totalCheckedIn`,
+        ])
+        .setParameter('used', TicketStatus.USED)
+        .getRawOne<{ totalTicketsSold: string; totalCheckedIn: string }>(),
+
+      orderQb
+        .clone()
+        .leftJoin('order.items', 'item')
+        .andWhere('order.status = :paid', { paid: OrderStatus.PAID })
+        .andWhere('order.createdAt >= :startDate', { startDate })
+        .select([
+          `DATE_FORMAT(order.createdAt, '%Y-%m-%d') AS date`,
+          'COALESCE(SUM(item.subtotal), 0) AS revenue',
+          'COALESCE(SUM(item.quantity), 0) AS ticketsSold',
+        ])
+        .groupBy(`DATE_FORMAT(order.createdAt, '%Y-%m-%d')`)
+        .getRawMany<Record<string, string>>(),
+
+      tierQb
+        .select([
+          'tier.name AS tierName',
+          'COALESCE(SUM(tier.soldQuantity), 0) AS soldQuantity',
+          'COALESCE(SUM(tier.totalQuantity), 0) AS totalQuantity',
+          'COALESCE(SUM(tier.soldQuantity * tier.price), 0) AS estimatedRevenue',
+        ])
+        .groupBy('tier.name')
+        .orderBy('soldQuantity', 'DESC')
+        .getRawMany<Record<string, string>>(),
+
+      orderQb
+        .clone()
+        .innerJoin('order.items', 'item')
+        .andWhere('order.status = :paid', { paid: OrderStatus.PAID })
+        .select([
+          'item.tierName AS tierName',
+          'COALESCE(SUM(item.subtotal), 0) AS actualRevenue',
+        ])
+        .groupBy('item.tierName')
+        .getRawMany<{ tierName: string; actualRevenue: string }>(),
+
+      this.eventRepo.find({
+        where: { organizerId },
+        select: { id: true, title: true, status: true },
+        order: { createdAt: 'DESC' },
+      }),
+    ]);
+
+    const eventIds = organizerEvents.map((e) => e.id);
+    const [eventTierStats, eventOrderStats, eventCheckInStats] =
+      eventIds.length > 0
+        ? await Promise.all([
+            this.ticketTierRepo
+              .createQueryBuilder('tier')
+              .select('tier.eventId', 'eventId')
+              .addSelect('COALESCE(SUM(tier.soldQuantity), 0)', 'soldQuantity')
+              .addSelect(
+                'COALESCE(SUM(tier.totalQuantity), 0)',
+                'totalQuantity',
+              )
+              .where('tier.eventId IN (:...eventIds)', { eventIds })
+              .groupBy('tier.eventId')
+              .getRawMany<{
+                eventId: string;
+                soldQuantity: string;
+                totalQuantity: string;
+              }>(),
+            this.orderRepo
+              .createQueryBuilder('order')
+              .select('order.eventId', 'eventId')
+              .addSelect('COALESCE(SUM(order.totalAmount), 0)', 'revenue')
+              .addSelect(
+                'COALESCE(SUM(order.organizerNetAmount), 0)',
+                'netPayout',
+              )
+              .where('order.eventId IN (:...eventIds)', { eventIds })
+              .andWhere('order.status = :paid', { paid: OrderStatus.PAID })
+              .groupBy('order.eventId')
+              .getRawMany<{
+                eventId: string;
+                revenue: string;
+                netPayout: string;
+              }>(),
+            this.ticketRepo
+              .createQueryBuilder('ticket')
+              .select('ticket.eventId', 'eventId')
+              .addSelect('COUNT(ticket.id)', 'checkedInCount')
+              .where('ticket.eventId IN (:...eventIds)', { eventIds })
+              .andWhere('ticket.status = :used', { used: TicketStatus.USED })
+              .groupBy('ticket.eventId')
+              .getRawMany<{ eventId: string; checkedInCount: string }>(),
+          ])
+        : [[], [], []];
+
+    const tierMap = new Map(eventTierStats.map((r) => [Number(r.eventId), r]));
+    const orderMap = new Map(
+      eventOrderStats.map((r) => [Number(r.eventId), r]),
+    );
+    const checkInMap = new Map(
+      eventCheckInStats.map((r) => [
+        Number(r.eventId),
+        Number(r.checkedInCount),
+      ]),
+    );
+    const actualTierRevMap = new Map(
+      tierRevenueRows.map((r) => [r.tierName, Number(r.actualRevenue ?? 0)]),
+    );
+
+    const netRevenue = Number(ordersAggRaw?.netRevenue ?? 0);
+    const platformFee = Number(ordersAggRaw?.platformFee ?? 0);
+    const netPayout = Number(ordersAggRaw?.netPayout ?? 0);
+    const totalOrdersCreated = Number(ordersAggRaw?.totalOrdersCreated ?? 0);
+    const paidOrdersCount = Number(ordersAggRaw?.paidOrdersCount ?? 0);
+    const totalViews = Number(viewsRaw?.totalViews ?? 0);
+    const totalTicketsSold = Number(ticketsAggRaw?.totalTicketsSold ?? 0);
+    const totalCheckedIn = Number(ticketsAggRaw?.totalCheckedIn ?? 0);
+    const paymentSuccessRate = toPercent(paidOrdersCount, totalOrdersCreated);
+
+    const revenueMap = new Map(revenueRows.map((row) => [row.date, row]));
+    const revenueChart = labels.map((date) => {
+      const row = revenueMap.get(date);
+      return {
+        date,
+        revenue: Number(row?.revenue ?? 0),
+        ticketsSold: Number(row?.ticketsSold ?? 0),
+      };
+    });
+
+    return {
+      days,
+      kpis: {
+        netRevenue,
+        platformFee,
+        netPayout,
+        aov:
+          paidOrdersCount > 0
+            ? Number((netRevenue / paidOrdersCount).toFixed(2))
+            : 0,
+        totalTicketsSold,
+        totalCheckedIn,
+        checkInRate: toPercent(totalCheckedIn, totalTicketsSold),
+      },
+      funnel: {
+        totalViews,
+        totalOrdersCreated,
+        paidOrdersCount,
+        conversionRate: toPercent(paidOrdersCount, totalViews),
+        abandonmentRate:
+          totalOrdersCreated > 0
+            ? Number((100 - paymentSuccessRate).toFixed(2))
+            : 0,
+      },
+      revenueChart,
+      tierBreakdown: tierRows.map((row) => {
+        const sold = Number(row.soldQuantity);
+        const total = Number(row.totalQuantity);
+        return {
+          tierName: row.tierName,
+          soldQuantity: sold,
+          totalQuantity: total,
+          occupancyRate: toPercent(sold, total),
+          revenue:
+            actualTierRevMap.get(row.tierName) ?? Number(row.estimatedRevenue),
+        };
+      }),
+      eventsList: organizerEvents.map((ev) => ({
+        id: ev.id,
+        title: ev.title,
+        status: ev.status,
+      })),
+      eventsTable: organizerEvents.map((ev) => ({
+        id: ev.id,
+        title: ev.title,
+        status: ev.status,
+        soldQuantity: Number(tierMap.get(ev.id)?.soldQuantity ?? 0),
+        totalQuantity: Number(tierMap.get(ev.id)?.totalQuantity ?? 0),
+        checkedInCount: checkInMap.get(ev.id) ?? 0,
+        revenue: Number(orderMap.get(ev.id)?.revenue ?? 0),
+        netPayout: Number(orderMap.get(ev.id)?.netPayout ?? 0),
+      })),
+    };
+  }
+}

@@ -4,6 +4,9 @@ import { RemoveOrganizerReplyColumns1798300000000 } from './1798300000000-Remove
 import { AddAdminIntakeReplyColumns1798400000000 } from './1798400000000-AddAdminIntakeReplyColumns.js';
 import { RemoveResolutionTypeColumn1798500000000 } from './1798500000000-RemoveResolutionTypeColumn.js';
 import { SplitComplaintTargetsAndOrganizerReply1798600000000 } from './1798600000000-SplitComplaintTargetsAndOrganizerReply.js';
+import { SimplifyComplaintsToAdminOnly1798700000000 } from './1798700000000-SimplifyComplaintsToAdminOnly.js';
+import { AddEventHotlineColumn1798800000000 } from './1798800000000-AddEventHotlineColumn.js';
+import { CreateVouchersTablesAndOrderColumns1798900000000 } from './1798900000000-CreateVouchersTablesAndOrderColumns.js';
 
 export const DB_MIGRATIONS = [
   InitCoreSchema1798100000000,
@@ -12,4 +15,7 @@ export const DB_MIGRATIONS = [
   AddAdminIntakeReplyColumns1798400000000,
   RemoveResolutionTypeColumn1798500000000,
   SplitComplaintTargetsAndOrganizerReply1798600000000,
+  SimplifyComplaintsToAdminOnly1798700000000,
+  AddEventHotlineColumn1798800000000,
+  CreateVouchersTablesAndOrderColumns1798900000000,
 ];
