@@ -98,10 +98,13 @@ export class AuthController {
   }
 
   private getRefreshCookieOptions(): CookieOptions {
+    const isProduction =
+      this.configService.get<string>('NODE_ENV') === 'production';
+
     return {
       httpOnly: true,
-      secure: this.configService.get<string>('NODE_ENV') === 'production',
-      sameSite: 'lax',
+      secure: isProduction,
+      sameSite: isProduction ? 'none' : 'lax',
       path: REFRESH_TOKEN_COOKIE_PATH,
       maxAge: REFRESH_TOKEN_COOKIE_MAX_AGE_MS,
     };
