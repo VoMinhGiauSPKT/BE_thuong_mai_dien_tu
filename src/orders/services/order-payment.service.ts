@@ -1,8 +1,7 @@
-import { randomBytes } from 'node:crypto';
 import {
-  BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -15,101 +14,26 @@ import {
 } from '../../dashboard/enums/security-event-type.enum.js';
 import { SecurityLogService } from '../../dashboard/security-log.service.js';
 import { OrderHoldService } from '../../redis/order-hold.service.js';
-import { VouchersService } from '../../vouchers/vouchers.service.js';
 import { SepayWebhookDto } from '../dto/sepay-webhook.dto.js';
 import { Order } from '../entities/order.entity.js';
 import { OrderStatus } from '../enums/order-status.enum.js';
-import {
-  DEFAULT_PAYMENT_METHOD,
-  VIETQR_PAYMENT_METHOD,
-} from '../orders.constants.js';
+import { VIETQR_PAYMENT_METHOD } from '../orders.constants.js';
 import { OrderFulfillmentService } from './order-fulfillment.service.js';
+
+const ORDER_CODE_PATTERN = /ORD\d{8}[A-F0-9]{6}/;
 
 @Injectable()
 export class OrderPaymentService {
+  private readonly logger = new Logger(OrderPaymentService.name);
+
   constructor(
     @InjectRepository(Order)
     private readonly orderRepo: Repository<Order>,
     private readonly configService: ConfigService,
     private readonly orderHoldService: OrderHoldService,
     private readonly securityLogService: SecurityLogService,
-    private readonly vouchersService: VouchersService,
     private readonly fulfillment: OrderFulfillmentService,
   ) {}
-
-  async payMockOrder(orderCode: string, userId: number) {
-    const normalizedCode = orderCode.trim();
-
-    const txResult = await this.orderRepo.manager.transaction(
-      async (manager) => {
-        const order = await manager.findOne(Order, {
-          where: { orderCode: normalizedCode },
-          lock: { mode: 'pessimistic_write' },
-        });
-        if (!order) {
-          throw new NotFoundException('Không tìm thấy đơn hàng');
-        }
-        if (order.userId !== userId) {
-          throw new ForbiddenException('Bạn không có quyền thanh toán đơn này');
-        }
-        if (order.status !== OrderStatus.PENDING) {
-          throw new BadRequestException(
-            'Chỉ có thể thanh toán đơn hàng đang ở trạng thái chờ thanh toán',
-          );
-        }
-
-        if (order.expiresAt && order.expiresAt.getTime() < Date.now()) {
-          order.status = OrderStatus.CANCELLED;
-          await manager.save(Order, order);
-          await this.vouchersService.releaseOrderVoucher(manager, order.id);
-          const tierIds = await this.fulfillment.getOrderTierIds(
-            manager,
-            order.id,
-          );
-          return {
-            expired: true as const,
-            order,
-            tierIds,
-          };
-        }
-
-        const fulfilled = await this.fulfillment.fulfillOrderPayment(
-          manager,
-          order,
-          DEFAULT_PAYMENT_METHOD,
-          `MOCK-${randomBytes(4).toString('hex').toUpperCase()}`,
-        );
-
-        return {
-          expired: false as const,
-          order: fulfilled.order,
-          tierIds: fulfilled.tierIds,
-        };
-      },
-    );
-
-    await this.orderHoldService.releaseHolds(
-      txResult.order.orderCode,
-      txResult.tierIds,
-    );
-
-    if (txResult.expired) {
-      throw new BadRequestException(
-        'Đơn hàng đã hết hạn thanh toán, vui lòng đặt lại',
-      );
-    }
-
-    const detail = await this.fulfillment
-      .createOrderQuery()
-      .leftJoinAndSelect('order.tickets', 'tickets')
-      .where('order.id = :id', { id: txResult.order.id })
-      .getOne();
-
-    return {
-      message: 'Thanh toán thành công và đã xuất vé QR',
-      order: this.fulfillment.withRemainingSeconds(detail ?? txResult.order),
-    };
-  }
 
   async getPaymentInfo(orderCode: string, userId: number) {
     const order = await this.orderRepo.findOne({
@@ -139,8 +63,6 @@ export class OrderPaymentService {
       'VIETQR_ACCOUNT_NAME',
       '',
     );
-    const enableMockPayment =
-      this.configService.get<string>('ENABLE_MOCK_PAYMENT', 'false') === 'true';
 
     const amount = Math.round(Number(order.totalAmount));
     const transferContent = order.orderCode.replace(/-/g, '').toUpperCase();
@@ -160,16 +82,27 @@ export class OrderPaymentService {
       accountName,
       transferContent,
       qrUrl,
-      enableMockPayment,
     };
+  }
+
+  private extractOrderCode(payload: SepayWebhookDto): string | null {
+    const candidates = [payload.code, payload.content, payload.description];
+    for (const candidate of candidates) {
+      if (!candidate) continue;
+      const normalized = candidate.replace(/[-\s]/g, '').toUpperCase();
+      const match = normalized.match(ORDER_CODE_PATTERN);
+      if (match) return match[0];
+    }
+    return null;
   }
 
   async handleSepayWebhook(
     authHeader: string | undefined,
     payload: SepayWebhookDto,
   ) {
-    const expectedKey = this.configService.get<string>('SEPAY_API_KEY', '');
+    const expectedKey = this.configService.get<string>('SEPAY_API_KEY', '').trim();
     if (!expectedKey || authHeader !== `Apikey ${expectedKey}`) {
+      this.logger.warn('SePay webhook rejected: invalid API key');
       void this.securityLogService.logEvent({
         eventType: SecurityEventType.PAYMENT_FAILED,
         severity: SecurityLogSeverity.CRITICAL,
@@ -182,15 +115,13 @@ export class OrderPaymentService {
       return { success: true, message: 'Ignored outgoing transfer' };
     }
 
-    const normalizedContent = (payload.content ?? '')
-      .replace(/[-\s]/g, '')
-      .toUpperCase();
-    const match = normalizedContent.match(/ORD[A-Z0-9]+/);
-    if (!match) {
+    const matchedCode = this.extractOrderCode(payload);
+    if (!matchedCode) {
+      this.logger.warn(
+        `SePay webhook: no order code found in content="${payload.content ?? ''}" code="${payload.code ?? ''}"`,
+      );
       return { success: true, message: 'Order not found' };
     }
-
-    const matchedCode = match[0];
 
     const result = await this.orderRepo.manager.transaction(
       async (manager) => {
@@ -203,6 +134,9 @@ export class OrderPaymentService {
           .getOne();
 
         if (!order) {
+          this.logger.warn(
+            `SePay webhook: order code "${matchedCode}" not found in DB`,
+          );
           return {
             response: { success: true, message: 'Order not found' },
           };
@@ -215,6 +149,9 @@ export class OrderPaymentService {
         }
 
         if (order.status !== OrderStatus.PENDING) {
+          this.logger.warn(
+            `SePay webhook: order ${order.orderCode} has status ${order.status}`,
+          );
           return {
             response: {
               success: true,
@@ -225,6 +162,9 @@ export class OrderPaymentService {
 
         const transferAmount = Number(payload.transferAmount ?? 0);
         if (transferAmount < Number(order.totalAmount)) {
+          this.logger.warn(
+            `SePay webhook: insufficient amount for ${order.orderCode} (got ${transferAmount}, need ${Number(order.totalAmount)})`,
+          );
           void this.securityLogService.logEvent({
             eventType: SecurityEventType.PAYMENT_FAILED,
             severity: SecurityLogSeverity.WARNING,
@@ -245,6 +185,10 @@ export class OrderPaymentService {
           order,
           VIETQR_PAYMENT_METHOD,
           String(payload.referenceCode || payload.id || ''),
+        );
+
+        this.logger.log(
+          `SePay webhook: order ${fulfilled.order.orderCode} marked PAID (ref=${payload.referenceCode ?? payload.id ?? ''})`,
         );
 
         return {

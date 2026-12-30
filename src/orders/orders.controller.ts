@@ -54,14 +54,6 @@ export class OrdersController {
     return this.orderPaymentService.getPaymentInfo(orderCode, currentUser.sub);
   }
 
-  @Post(':orderCode/pay-mock')
-  payMockOrder(
-    @Param('orderCode') orderCode: string,
-    @CurrentUser() currentUser: JwtPayload,
-  ) {
-    return this.orderPaymentService.payMockOrder(orderCode, currentUser.sub);
-  }
-
   @Post(':orderCode/cancel')
   cancelOrder(
     @Param('orderCode') orderCode: string,

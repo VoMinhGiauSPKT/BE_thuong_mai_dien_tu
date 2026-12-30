@@ -121,7 +121,7 @@ export class Order {
     name: 'payment_method',
     type: 'varchar',
     length: 50,
-    default: 'MOCK',
+    default: 'VIETQR',
   })
   paymentMethod: string;
 

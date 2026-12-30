@@ -19,6 +19,14 @@ export class SepayWebhookDto {
 
   @IsOptional()
   @IsString()
+  subAccount?: string | null;
+
+  @IsOptional()
+  @IsString()
+  code?: string | null;
+
+  @IsOptional()
+  @IsString()
   content?: string;
 
   @IsOptional()
@@ -26,8 +34,16 @@ export class SepayWebhookDto {
   transferType?: string;
 
   @IsOptional()
+  @IsString()
+  description?: string;
+
+  @IsOptional()
   @IsNumber()
   transferAmount?: number;
+
+  @IsOptional()
+  @IsNumber()
+  accumulated?: number;
 
   @IsOptional()
   @IsString()

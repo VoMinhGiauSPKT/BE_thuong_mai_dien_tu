@@ -22,9 +22,9 @@ import { OrderItem } from './entities/order-item.entity.js';
 import { Order } from './entities/order.entity.js';
 import { OrderStatus } from './enums/order-status.enum.js';
 import {
-  DEFAULT_PAYMENT_METHOD,
   EXPIRE_PENDING_BATCH_SIZE,
   FREE_VOUCHER_PAYMENT_METHOD,
+  VIETQR_PAYMENT_METHOD,
 } from './orders.constants.js';
 import { OrderFulfillmentService } from './services/order-fulfillment.service.js';
 
@@ -198,7 +198,7 @@ export class OrdersService {
             status: OrderStatus.PENDING,
             paymentMethod: isFreeOrder
               ? FREE_VOUCHER_PAYMENT_METHOD
-              : DEFAULT_PAYMENT_METHOD,
+              : VIETQR_PAYMENT_METHOD,
             paymentRef: null,
             paidAt: null,
             expiresAt: isFreeOrder ? null : expiresAt,
