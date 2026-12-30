@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Event } from '../events/entities/event.entity.js';
+import { EventPayout } from '../payouts/entities/event-payout.entity.js';
 import { Ticket } from '../tickets/entities/ticket.entity.js';
 import { UploadsModule } from '../uploads/uploads.module.js';
 import {
@@ -18,6 +19,7 @@ import { EventComplaint } from './entities/event-complaint.entity.js';
       ComplaintTicketTier,
       Ticket,
       Event,
+      EventPayout,
     ]),
     UploadsModule,
   ],

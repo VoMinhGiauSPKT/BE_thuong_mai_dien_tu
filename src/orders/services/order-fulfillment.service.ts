@@ -96,15 +96,9 @@ export class OrderFulfillmentService {
       );
     }
     const now = Date.now();
-    const startMs = new Date(event.startTime).getTime();
     const endMs = new Date(event.endTime).getTime();
     if (!Number.isNaN(endMs) && now >= endMs) {
       throw new BadRequestException('Sự kiện đã kết thúc, không thể mua vé');
-    }
-    if (!Number.isNaN(startMs) && now >= startMs) {
-      throw new BadRequestException(
-        'Sự kiện đang diễn ra, đã ngừng mở bán vé',
-      );
     }
   }
 

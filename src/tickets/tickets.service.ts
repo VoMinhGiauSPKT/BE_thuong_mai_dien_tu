@@ -63,6 +63,12 @@ export class TicketsService {
   }
 
   private assertEditableEvent(event: Event) {
+    if (event.status === EventStatus.PUBLISHED) {
+      throw new BadRequestException(
+        'Không thể chỉnh sửa sơ đồ hoặc vùng vé của sự kiện đã được phê duyệt',
+      );
+    }
+
     if (event.status === EventStatus.COMPLETED) {
       throw new BadRequestException(
         'Không thể chỉnh sửa sơ đồ hoặc vùng vé của sự kiện đã kết thúc',
@@ -74,9 +80,7 @@ export class TicketsService {
     manager: EntityManager,
     event: Event,
   ): Promise<boolean> {
-    const requiresReapproval =
-      event.status === EventStatus.PUBLISHED ||
-      event.status === EventStatus.REJECTED;
+    const requiresReapproval = event.status === EventStatus.REJECTED;
 
     if (!requiresReapproval) {
       return false;

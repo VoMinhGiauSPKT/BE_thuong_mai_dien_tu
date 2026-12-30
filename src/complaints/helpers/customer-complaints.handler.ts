@@ -6,6 +6,7 @@ import {
 import { Repository } from 'typeorm';
 import { isDuplicateEntryError } from '../../common/utils/db-error.util.js';
 import { Event } from '../../events/entities/event.entity.js';
+import { EventPayout } from '../../payouts/entities/event-payout.entity.js';
 import { Ticket } from '../../tickets/entities/ticket.entity.js';
 import { DEFAULT_COMPLAINTS_PER_PAGE } from '../complaints.constants.js';
 import { serializeCustomerComplaint } from '../complaints.serializer.js';
@@ -17,8 +18,11 @@ import { EventComplaint } from '../entities/event-complaint.entity.js';
 import { ComplaintStatus } from '../enums/complaint-status.enum.js';
 import {
   assertComplaintMutableByCustomer,
+  assertEventComplaintWindowOpen,
   assertUserEligibleForEventComplaint,
+  computeComplaintWindow,
   createComplaintDetailQueryBuilder,
+  getPaidOutEventIds,
   getUsedEventAttendanceMap,
   resolveSelectedTierSnapshots,
   saveComplaintTierSnapshots,
@@ -29,6 +33,7 @@ export interface CustomerComplaintsRepos {
   complaintRepo: Repository<EventComplaint>;
   ticketRepo: Repository<Ticket>;
   eventRepo: Repository<Event>;
+  payoutRepo: Repository<EventPayout>;
 }
 
 export async function handleGetCustomerComplaintEvents(
@@ -62,23 +67,31 @@ export async function handleGetCustomerComplaintEvents(
   const pagedEvents = sortedEvents.slice(offset, offset + perPage);
 
   const pagedEventIds = pagedEvents.map((item) => item.eventId);
-  const existingComplaints =
+  const [existingComplaints, paidOutEventIds] =
     pagedEventIds.length > 0
-      ? await createComplaintDetailQueryBuilder(repos.complaintRepo)
-          .where('complaint.userId = :userId', { userId })
-          .andWhere('complaint.eventId IN (:...eventIds)', {
-            eventIds: pagedEventIds,
-          })
-          .getMany()
-      : [];
+      ? await Promise.all([
+          createComplaintDetailQueryBuilder(repos.complaintRepo)
+            .where('complaint.userId = :userId', { userId })
+            .andWhere('complaint.eventId IN (:...eventIds)', {
+              eventIds: pagedEventIds,
+            })
+            .getMany(),
+          getPaidOutEventIds(repos.payoutRepo, pagedEventIds),
+        ])
+      : [[], new Set<number>()];
 
   const complaintByEventId = new Map(
     existingComplaints.map((item) => [item.eventId, item]),
   );
+  const nowMs = Date.now();
 
   return {
     data: pagedEvents.map((item) =>
-      toCustomerComplaintEventItem(item, complaintByEventId.get(item.eventId)),
+      toCustomerComplaintEventItem(
+        item,
+        complaintByEventId.get(item.eventId),
+        computeComplaintWindow(item.event, paidOutEventIds.has(item.eventId), nowMs),
+      ),
     ),
     meta: { total, page, perPage, pageCount },
   };
@@ -89,19 +102,26 @@ export async function handleGetCustomerComplaintByEvent(
   userId: number,
   eventId: number,
 ) {
-  const { attendance } = await assertUserEligibleForEventComplaint(
+  const { event, attendance } = await assertUserEligibleForEventComplaint(
     repos.eventRepo,
     repos.ticketRepo,
     userId,
     eventId,
   );
 
-  const complaint = await createComplaintDetailQueryBuilder(repos.complaintRepo)
-    .where('complaint.userId = :userId', { userId })
-    .andWhere('complaint.eventId = :eventId', { eventId })
-    .getOne();
+  const [complaint, paidOutEventIds] = await Promise.all([
+    createComplaintDetailQueryBuilder(repos.complaintRepo)
+      .where('complaint.userId = :userId', { userId })
+      .andWhere('complaint.eventId = :eventId', { eventId })
+      .getOne(),
+    getPaidOutEventIds(repos.payoutRepo, [eventId]),
+  ]);
 
-  return toCustomerComplaintEventItem(attendance, complaint);
+  return toCustomerComplaintEventItem(
+    attendance,
+    complaint,
+    computeComplaintWindow(event, paidOutEventIds.has(eventId)),
+  );
 }
 
 export async function handleCreateCustomerComplaint(
@@ -115,6 +135,8 @@ export async function handleCreateCustomerComplaint(
     userId,
     dto.eventId,
   );
+
+  await assertEventComplaintWindowOpen(repos.payoutRepo, event);
 
   const existing = await repos.complaintRepo.findOne({
     where: { userId, eventId: dto.eventId },

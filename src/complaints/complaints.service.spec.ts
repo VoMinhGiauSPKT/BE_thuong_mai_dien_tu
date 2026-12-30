@@ -56,8 +56,8 @@ describe('ComplaintsService', () => {
     title: 'Hanoi Night Run & Music Glow',
     slug: 'hanoi-night-run-music-glow',
     bannerUrl: 'https://example.com/banner.jpg',
-    startTime: new Date('2026-12-01T19:00:00Z'),
-    endTime: new Date('2026-12-01T22:00:00Z'),
+    startTime: new Date(Date.now() - 2 * 86_400_000 - 3 * 3_600_000),
+    endTime: new Date(Date.now() - 2 * 86_400_000),
     venueName: 'Công viên Thống Nhất',
     city: 'Hà Nội',
     status: EventStatus.PUBLISHED,
@@ -198,11 +198,13 @@ describe('ComplaintsService', () => {
       createQueryBuilder: vi.fn(() => ticketQb),
     };
 
+    const payoutRepo = { find: vi.fn().mockResolvedValue([]) };
     const service = new ComplaintsService(
       complaintRepo as never,
       {} as never,
       ticketRepo as never,
       {} as never,
+      payoutRepo as never,
     );
 
     const res = await service.getCustomerComplaintEvents(5, {
@@ -275,11 +277,13 @@ describe('ComplaintsService', () => {
       findOne: vi.fn().mockResolvedValue(event),
     };
 
+    const payoutRepo = { find: vi.fn().mockResolvedValue([]) };
     const service = new ComplaintsService(
       complaintRepo as never,
       {} as never,
       ticketRepo as never,
       eventRepo as never,
+      payoutRepo as never,
     );
 
     const created = await service.createComplaint(5, {
@@ -394,11 +398,13 @@ describe('ComplaintsService', () => {
       ),
     };
 
+    const payoutRepo = { find: vi.fn().mockResolvedValue([]) };
     const service = new ComplaintsService(
       complaintRepo as never,
       {} as never,
       ticketRepo as never,
       {} as never,
+      payoutRepo as never,
     );
 
     const updated = await service.updateMyComplaint(30, 5, {
@@ -487,11 +493,13 @@ describe('ComplaintsService', () => {
       save: vi.fn(async (entity: Record<string, unknown>) => entity),
     };
 
+    const payoutRepo = { find: vi.fn().mockResolvedValue([]) };
     const service = new ComplaintsService(
       complaintRepo as never,
       {} as never,
       {} as never,
       {} as never,
+      payoutRepo as never,
     );
 
     // Admin RESOLVED requires non-empty adminReply
@@ -643,5 +651,47 @@ describe('ComplaintsService', () => {
     });
     expect(adminListRes.data).toHaveLength(1);
     expect(adminListRes.data[0]).not.toHaveProperty('target');
+  });
+
+  it('blocks new complaints when event is already paid out or past 7-day window', async () => {
+    const expiredEvent = makeEvent({
+      endTime: new Date(Date.now() - 8 * 86_400_000),
+    });
+    const recentEvent = makeEvent();
+
+    const makeService = (event: ReturnType<typeof makeEvent>, paidOutIds: number[]) =>
+      new ComplaintsService(
+        { findOne: vi.fn().mockResolvedValue(null) } as never,
+        {} as never,
+        {
+          createQueryBuilder: vi.fn(() =>
+            createTicketQueryBuilderMock([
+              makeUsedTicketRow({ event, eventId: event.id }),
+            ]),
+          ),
+        } as never,
+        { findOne: vi.fn().mockResolvedValue(event) } as never,
+        {
+          find: vi
+            .fn()
+            .mockResolvedValue(paidOutIds.map((eventId) => ({ eventId }))),
+        } as never,
+      );
+
+    await expect(
+      makeService(expiredEvent, []).createComplaint(5, {
+        eventId: expiredEvent.id,
+        title: 'Quá hạn 7 ngày',
+        content: 'Nội dung khiếu nại thử nghiệm sau hạn 7 ngày.',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    await expect(
+      makeService(recentEvent, [recentEvent.id]).createComplaint(5, {
+        eventId: recentEvent.id,
+        title: 'Đã giải ngân',
+        content: 'Nội dung khiếu nại thử nghiệm sau khi đã giải ngân.',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 });

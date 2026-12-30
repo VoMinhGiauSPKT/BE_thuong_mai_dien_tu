@@ -291,6 +291,12 @@ export class EventsService {
       throw new ForbiddenException('Bạn không có quyền chỉnh sửa sự kiện này');
     }
 
+    if (event.status === EventStatus.PUBLISHED) {
+      throw new BadRequestException(
+        'Không thể chỉnh sửa sự kiện đã được phê duyệt',
+      );
+    }
+
     if (event.status === EventStatus.COMPLETED) {
       throw new BadRequestException('Không thể chỉnh sửa sự kiện đã kết thúc');
     }
@@ -326,9 +332,7 @@ export class EventsService {
     event.startTime = nextStartTime;
     event.endTime = nextEndTime;
 
-    const requiresReapproval =
-      event.status === EventStatus.PUBLISHED ||
-      event.status === EventStatus.REJECTED;
+    const requiresReapproval = event.status === EventStatus.REJECTED;
 
     if (requiresReapproval) {
       event.status = EventStatus.PENDING_APPROVAL;
@@ -499,9 +503,49 @@ export class EventsService {
 
   getPublicEvents(query: GetPublicEventsQueryDto) {
     // Không lọc category.isActive để các sự kiện đã duyệt thuộc danh mục tạm ngừng vẫn xem được
-    const qb = this.createEventQuery('public').where('event.status = :status', {
-      status: EventStatus.PUBLISHED,
-    });
+    const qb = this.createEventQuery('public');
+    const now = new Date();
+
+    if (query.phase === 'ENDED') {
+      qb.where(
+        '(event.status = :completedStatus OR (event.status = :publishedStatus AND event.endTime <= :now))',
+        {
+          completedStatus: EventStatus.COMPLETED,
+          publishedStatus: EventStatus.PUBLISHED,
+          now,
+        },
+      );
+    } else if (query.phase === 'ONGOING') {
+      qb.where('event.status = :status', {
+        status: EventStatus.PUBLISHED,
+      }).andWhere('event.startTime <= :now AND event.endTime > :now', { now });
+    } else if (query.phase === 'UPCOMING') {
+      qb.where('event.status = :status', {
+        status: EventStatus.PUBLISHED,
+      }).andWhere('event.startTime > :now', { now });
+    } else if (query.phase === 'ALL') {
+      qb.where('event.status IN (:...statuses)', {
+        statuses: [EventStatus.PUBLISHED, EventStatus.COMPLETED],
+      });
+    } else {
+      qb.where('event.status = :status', {
+        status: EventStatus.PUBLISHED,
+      });
+    }
+
+    if (query.from) {
+      const fromDate = new Date(`${query.from}T00:00:00+07:00`);
+      if (!Number.isNaN(fromDate.getTime())) {
+        qb.andWhere('event.endTime >= :fromDate', { fromDate });
+      }
+    }
+
+    if (query.to) {
+      const toDate = new Date(`${query.to}T23:59:59.999+07:00`);
+      if (!Number.isNaN(toDate.getTime())) {
+        qb.andWhere('event.startTime <= :toDate', { toDate });
+      }
+    }
 
     if (query.q) {
       qb.andWhere(
@@ -527,7 +571,7 @@ export class EventsService {
       query,
       EVENT_SORT_COLUMNS,
       'event.startTime',
-      'ASC',
+      query.phase === 'ENDED' || query.phase === 'ALL' ? 'DESC' : 'ASC',
     );
   }
 

@@ -384,6 +384,7 @@ export class PayoutsService {
         platformFeeSnapshot: financials.platformFee,
         transferRef: dto.transferRef.trim(),
         proofImageUrl: dto.proofImageUrl,
+        note: dto.note ?? null,
         status: EventPayoutStatus.COMPLETED,
         paidBy: adminId,
         paidAt: now,

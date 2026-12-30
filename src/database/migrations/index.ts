@@ -9,6 +9,7 @@ import { AddEventHotlineColumn1798800000000 } from './1798800000000-AddEventHotl
 import { CreateVouchersTablesAndOrderColumns1798900000000 } from './1798900000000-CreateVouchersTablesAndOrderColumns.js';
 import { CreateEventPayoutsTable1799000000000 } from './1799000000000-CreateEventPayoutsTable.js';
 import { AddPayoutProofImageAndDropNote1799100000000 } from './1799100000000-AddPayoutProofImageAndDropNote.js';
+import { AddPayoutNoteColumn1799200000000 } from './1799200000000-AddPayoutNoteColumn.js';
 
 export const DB_MIGRATIONS = [
   InitCoreSchema1798100000000,
@@ -22,4 +23,5 @@ export const DB_MIGRATIONS = [
   CreateVouchersTablesAndOrderColumns1798900000000,
   CreateEventPayoutsTable1799000000000,
   AddPayoutProofImageAndDropNote1799100000000,
+  AddPayoutNoteColumn1799200000000,
 ];

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Event } from '../events/entities/event.entity.js';
+import { EventPayout } from '../payouts/entities/event-payout.entity.js';
 import { Ticket } from '../tickets/entities/ticket.entity.js';
 import { AdminHandleComplaintDto } from './dto/admin-handle-complaint.dto.js';
 import { CreateComplaintDto } from './dto/create-complaint.dto.js';
@@ -34,6 +35,8 @@ export class ComplaintsService {
     private readonly ticketRepo: Repository<Ticket>,
     @InjectRepository(Event)
     private readonly eventRepo: Repository<Event>,
+    @InjectRepository(EventPayout)
+    private readonly payoutRepo: Repository<EventPayout>,
   ) {}
 
   private get customerRepos() {
@@ -41,6 +44,7 @@ export class ComplaintsService {
       complaintRepo: this.complaintRepo,
       ticketRepo: this.ticketRepo,
       eventRepo: this.eventRepo,
+      payoutRepo: this.payoutRepo,
     };
   }
 

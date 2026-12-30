@@ -74,6 +74,9 @@ export class EventPayout {
   })
   proofImageUrl: string | null;
 
+  @Column({ type: 'text', nullable: true })
+  note: string | null;
+
   @Index()
   @Column({
     type: 'enum',

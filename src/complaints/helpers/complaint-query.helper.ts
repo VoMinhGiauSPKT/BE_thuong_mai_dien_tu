@@ -3,9 +3,12 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { EntityManager, Repository, type SelectQueryBuilder } from 'typeorm';
+import { EntityManager, In, Repository, type SelectQueryBuilder } from 'typeorm';
 import { toLikePattern } from '../../common/utils/query.util.js';
 import { Event } from '../../events/entities/event.entity.js';
+import { EventPayout } from '../../payouts/entities/event-payout.entity.js';
+import { EventPayoutStatus } from '../../payouts/enums/event-payout-status.enum.js';
+import { PAYOUT_DELAY_DAYS } from '../../payouts/payouts.constants.js';
 import { Ticket } from '../../tickets/entities/ticket.entity.js';
 import { TicketStatus } from '../../tickets/enums/ticket-status.enum.js';
 import { COMPLAINT_ELIGIBLE_EVENT_STATUSES } from '../complaints.constants.js';
@@ -302,9 +305,79 @@ export async function assertUserEligibleForEventComplaint(
   return { event, attendance };
 }
 
+const MS_PER_DAY = 86_400_000;
+
+export interface ComplaintWindowInfo {
+  canSubmitComplaint: boolean;
+  complaintDeadline: Date;
+  complaintBlockReason: string | null;
+}
+
+export async function getPaidOutEventIds(
+  payoutRepo: Repository<EventPayout>,
+  eventIds: number[],
+): Promise<Set<number>> {
+  if (eventIds.length === 0) {
+    return new Set();
+  }
+  const rows = await payoutRepo.find({
+    where: {
+      eventId: In(eventIds),
+      status: EventPayoutStatus.COMPLETED,
+    },
+    select: { eventId: true },
+  });
+  return new Set(rows.map((row) => row.eventId));
+}
+
+export function computeComplaintWindow(
+  event: Event,
+  isPaidOut: boolean,
+  nowMs = Date.now(),
+): ComplaintWindowInfo {
+  const endMs = new Date(event.endTime).getTime();
+  const complaintDeadline = new Date(endMs + PAYOUT_DELAY_DAYS * MS_PER_DAY);
+
+  if (isPaidOut) {
+    return {
+      canSubmitComplaint: false,
+      complaintDeadline,
+      complaintBlockReason:
+        'Sự kiện đã hoàn tất đối soát và giải ngân. Vui lòng liên hệ trực tiếp Nhà tổ chức hoặc bộ phận hỗ trợ DGT Events nếu cần trợ giúp.',
+    };
+  }
+
+  if (nowMs > complaintDeadline.getTime()) {
+    return {
+      canSubmitComplaint: false,
+      complaintDeadline,
+      complaintBlockReason: `Đã quá thời hạn khiếu nại (${PAYOUT_DELAY_DAYS} ngày kể từ khi sự kiện kết thúc, hạn chót ${complaintDeadline.toLocaleDateString('vi-VN')}).`,
+    };
+  }
+
+  return {
+    canSubmitComplaint: true,
+    complaintDeadline,
+    complaintBlockReason: null,
+  };
+}
+
+export async function assertEventComplaintWindowOpen(
+  payoutRepo: Repository<EventPayout>,
+  event: Event,
+): Promise<ComplaintWindowInfo> {
+  const paidOutIds = await getPaidOutEventIds(payoutRepo, [event.id]);
+  const info = computeComplaintWindow(event, paidOutIds.has(event.id));
+  if (!info.canSubmitComplaint && info.complaintBlockReason) {
+    throw new BadRequestException(info.complaintBlockReason);
+  }
+  return info;
+}
+
 export function toCustomerComplaintEventItem(
   attendance: UsedEventAttendance,
   complaint?: EventComplaint | null,
+  windowInfo?: ComplaintWindowInfo,
 ) {
   return {
     eventId: attendance.eventId,
@@ -314,6 +387,9 @@ export function toCustomerComplaintEventItem(
     usedTiers: attendance.usedTiers,
     hasComplaint: Boolean(complaint),
     complaint: complaint ? serializeCustomerComplaint(complaint) : null,
+    canSubmitComplaint: windowInfo?.canSubmitComplaint ?? true,
+    complaintDeadline: windowInfo?.complaintDeadline ?? null,
+    complaintBlockReason: windowInfo?.complaintBlockReason ?? null,
   };
 }
 
