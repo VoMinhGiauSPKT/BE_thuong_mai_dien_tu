@@ -7,6 +7,7 @@ import { SecurityLog } from '../dashboard/entities/security-log.entity.js';
 import { Event } from '../events/entities/event.entity.js';
 import { OrderItem } from '../orders/entities/order-item.entity.js';
 import { Order } from '../orders/entities/order.entity.js';
+import { EventPayout } from '../payouts/entities/event-payout.entity.js';
 import { TicketTier } from '../tickets/entities/ticket-tier.entity.js';
 import { Ticket } from '../tickets/entities/ticket.entity.js';
 import { User } from '../users/entities/user.entity.js';
@@ -36,6 +37,7 @@ const AppDataSource = new DataSource({
     ComplaintTicketTier,
     Voucher,
     VoucherCode,
+    EventPayout,
   ],
   migrations: DB_MIGRATIONS,
   ssl:

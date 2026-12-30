@@ -12,6 +12,7 @@ export const HTTP_DURATION_HISTOGRAM_BUCKETS = [
 ];
 export const DEFAULT_DASHBOARD_DAYS = 7;
 export const ALLOWED_DASHBOARD_DAYS = [7, 30, 90] as const;
+export const MONTHLY_BUCKET_THRESHOLD_DAYS = 90;
 export const TOP_EVENTS_LIMIT = 5;
 export const LATENCY_TREND_POINTS = 20;
 export const RECENT_ALERTS_LIMIT = 10;

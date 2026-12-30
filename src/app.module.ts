@@ -18,6 +18,7 @@ import { SearchModule } from './search/search.module.js';
 import { TicketsModule } from './tickets/tickets.module.js';
 import { UploadsModule } from './uploads/uploads.module.js';
 import { OrdersModule } from './orders/orders.module.js';
+import { PayoutsModule } from './payouts/payouts.module.js';
 import { VouchersModule } from './vouchers/vouchers.module.js';
 import { CheckInModule } from './check-in/check-in.module.js';
 import { ComplaintsModule } from './complaints/complaints.module.js';
@@ -83,6 +84,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     TicketsModule,
     UploadsModule,
     OrdersModule,
+    PayoutsModule,
     VouchersModule,
     CheckInModule,
     ComplaintsModule,

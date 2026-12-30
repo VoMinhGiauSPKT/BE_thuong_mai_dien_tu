@@ -7,6 +7,8 @@ import { SplitComplaintTargetsAndOrganizerReply1798600000000 } from './179860000
 import { SimplifyComplaintsToAdminOnly1798700000000 } from './1798700000000-SimplifyComplaintsToAdminOnly.js';
 import { AddEventHotlineColumn1798800000000 } from './1798800000000-AddEventHotlineColumn.js';
 import { CreateVouchersTablesAndOrderColumns1798900000000 } from './1798900000000-CreateVouchersTablesAndOrderColumns.js';
+import { CreateEventPayoutsTable1799000000000 } from './1799000000000-CreateEventPayoutsTable.js';
+import { AddPayoutProofImageAndDropNote1799100000000 } from './1799100000000-AddPayoutProofImageAndDropNote.js';
 
 export const DB_MIGRATIONS = [
   InitCoreSchema1798100000000,
@@ -18,4 +20,6 @@ export const DB_MIGRATIONS = [
   SimplifyComplaintsToAdminOnly1798700000000,
   AddEventHotlineColumn1798800000000,
   CreateVouchersTablesAndOrderColumns1798900000000,
+  CreateEventPayoutsTable1799000000000,
+  AddPayoutProofImageAndDropNote1799100000000,
 ];

@@ -79,6 +79,42 @@ export class OrderQueryService {
     return this.fulfillment.withRemainingSeconds(order);
   }
 
+  private async getEventOrdersSummary(eventId: number) {
+    const [orderAgg, itemsAgg] = await Promise.all([
+      this.orderRepo
+        .createQueryBuilder('order')
+        .where('order.eventId = :eventId', { eventId })
+        .andWhere('order.status = :status', { status: OrderStatus.PAID })
+        .select([
+          'COUNT(order.id) AS paidOrdersCount',
+          'COALESCE(SUM(order.totalAmount), 0) AS totalRevenue',
+          'COALESCE(SUM(order.platformFee), 0) AS platformFee',
+          'COALESCE(SUM(order.organizerNetAmount), 0) AS organizerNetAmount',
+        ])
+        .getRawOne<{
+          paidOrdersCount: string;
+          totalRevenue: string;
+          platformFee: string;
+          organizerNetAmount: string;
+        }>(),
+      this.orderRepo
+        .createQueryBuilder('order')
+        .innerJoin('order.items', 'item')
+        .where('order.eventId = :eventId', { eventId })
+        .andWhere('order.status = :status', { status: OrderStatus.PAID })
+        .select('COALESCE(SUM(item.quantity), 0)', 'totalTicketsSold')
+        .getRawOne<{ totalTicketsSold: string }>(),
+    ]);
+
+    return {
+      paidOrdersCount: Number(orderAgg?.paidOrdersCount ?? 0),
+      totalTicketsSold: Number(itemsAgg?.totalTicketsSold ?? 0),
+      totalRevenue: Number(orderAgg?.totalRevenue ?? 0),
+      platformFee: Number(orderAgg?.platformFee ?? 0),
+      organizerNetAmount: Number(orderAgg?.organizerNetAmount ?? 0),
+    };
+  }
+
   async getOrganizerEventOrders(
     eventId: number,
     organizerId: number,
@@ -114,36 +150,18 @@ export class OrderQueryService {
       });
     }
 
-    const [paginated, statsRaw] = await Promise.all([
+    const [paginated, summary] = await Promise.all([
       paginateQuery(qb, query, ORDER_SORT_COLUMNS, 'order.createdAt', 'DESC'),
-      this.orderRepo
-        .createQueryBuilder('order')
-        .leftJoin('order.items', 'item')
-        .where('order.eventId = :eventId', { eventId })
-        .andWhere('order.status = :status', { status: OrderStatus.PAID })
-        .select([
-          'COUNT(DISTINCT order.id) AS paidOrdersCount',
-          'COALESCE(SUM(item.quantity), 0) AS totalTicketsSold',
-          'COALESCE(SUM(item.subtotal), 0) AS totalRevenue',
-        ])
-        .getRawOne<{
-          paidOrdersCount: string;
-          totalTicketsSold: string;
-          totalRevenue: string;
-        }>(),
+      this.getEventOrdersSummary(eventId),
     ]);
 
     return {
       ...paginated,
-      summary: {
-        paidOrdersCount: Number(statsRaw?.paidOrdersCount ?? 0),
-        totalTicketsSold: Number(statsRaw?.totalTicketsSold ?? 0),
-        totalRevenue: Number(statsRaw?.totalRevenue ?? 0),
-      },
+      summary,
     };
   }
 
-  getAdminOrders(query: GetAdminOrdersQueryDto) {
+  async getAdminOrders(query: GetAdminOrdersQueryDto) {
     const qb = this.fulfillment.createOrderQuery(true);
 
     if (query.eventId !== undefined) {
@@ -163,12 +181,16 @@ export class OrderQueryService {
       });
     }
 
-    return paginateQuery(
-      qb,
-      query,
-      ORDER_SORT_COLUMNS,
-      'order.createdAt',
-      'DESC',
-    );
+    const [paginated, summary] = await Promise.all([
+      paginateQuery(qb, query, ORDER_SORT_COLUMNS, 'order.createdAt', 'DESC'),
+      query.eventId !== undefined
+        ? this.getEventOrdersSummary(query.eventId)
+        : Promise.resolve(null),
+    ]);
+
+    return {
+      ...paginated,
+      ...(summary ? { summary } : {}),
+    };
   }
 }

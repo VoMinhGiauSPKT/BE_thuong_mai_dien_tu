@@ -13,7 +13,11 @@ import { Ticket } from '../../tickets/entities/ticket.entity.js';
 import { TicketStatus } from '../../tickets/enums/ticket-status.enum.js';
 import { DEFAULT_DASHBOARD_DAYS } from '../dashboard.constants.js';
 import { GetOrganizerDashboardQueryDto } from '../dto/get-dashboard-query.dto.js';
-import { buildDateRange, toPercent } from './dashboard-query.util.js';
+import {
+  calcChangePercent,
+  resolveAdminDateRange,
+  toPercent,
+} from './dashboard-query.util.js';
 
 @Injectable()
 export class OrganizerDashboardService {
@@ -30,7 +34,23 @@ export class OrganizerDashboardService {
 
   async getOverview(organizerId: number, query: GetOrganizerDashboardQueryDto) {
     const days = query.days ?? DEFAULT_DASHBOARD_DAYS;
-    const { startDate, labels } = buildDateRange(days);
+    const range = resolveAdminDateRange({
+      from: query.from,
+      to: query.to,
+      days,
+    });
+    const {
+      startDate,
+      endDate,
+      prevStartDate,
+      prevEndDate,
+      labels,
+      bucketUnit,
+    } = range;
+    const dateFormatExpr =
+      bucketUnit === 'month'
+        ? `DATE_FORMAT(order.createdAt, '%Y-%m')`
+        : `DATE_FORMAT(order.createdAt, '%Y-%m-%d')`;
 
     if (query.eventId !== undefined) {
       const target = await this.eventRepo.findOne({
@@ -80,6 +100,7 @@ export class OrganizerDashboardService {
 
     const [
       ordersAggRaw,
+      prevOrdersAggRaw,
       viewsRaw,
       ticketsAggRaw,
       revenueRows,
@@ -89,7 +110,10 @@ export class OrganizerDashboardService {
     ] = await Promise.all([
       orderQb
         .clone()
-        .andWhere('order.createdAt >= :startDate', { startDate })
+        .andWhere(
+          'order.createdAt >= :startDate AND order.createdAt <= :endDate',
+          { startDate, endDate },
+        )
         .select([
           'COUNT(order.id) AS totalOrdersCreated',
           `SUM(CASE WHEN order.status = :paid THEN 1 ELSE 0 END) AS paidOrdersCount`,
@@ -99,6 +123,19 @@ export class OrganizerDashboardService {
         ])
         .setParameter('paid', OrderStatus.PAID)
         .getRawOne<Record<string, string>>(),
+
+      orderQb
+        .clone()
+        .andWhere(
+          'order.createdAt >= :prevStartDate AND order.createdAt <= :prevEndDate',
+          { prevStartDate, prevEndDate },
+        )
+        .select([
+          `COALESCE(SUM(CASE WHEN order.status = :paid THEN order.totalAmount ELSE 0 END), 0) AS netRevenue`,
+          `COALESCE(SUM(CASE WHEN order.status = :paid THEN order.organizerNetAmount ELSE 0 END), 0) AS netPayout`,
+        ])
+        .setParameter('paid', OrderStatus.PAID)
+        .getRawOne<{ netRevenue: string; netPayout: string }>(),
 
       eventQb
         .clone()
@@ -117,13 +154,16 @@ export class OrganizerDashboardService {
         .clone()
         .leftJoin('order.items', 'item')
         .andWhere('order.status = :paid', { paid: OrderStatus.PAID })
-        .andWhere('order.createdAt >= :startDate', { startDate })
+        .andWhere(
+          'order.createdAt >= :startDate AND order.createdAt <= :endDate',
+          { startDate, endDate },
+        )
         .select([
-          `DATE_FORMAT(order.createdAt, '%Y-%m-%d') AS date`,
+          `${dateFormatExpr} AS date`,
           'COALESCE(SUM(item.subtotal), 0) AS revenue',
           'COALESCE(SUM(item.quantity), 0) AS ticketsSold',
         ])
-        .groupBy(`DATE_FORMAT(order.createdAt, '%Y-%m-%d')`)
+        .groupBy(dateFormatExpr)
         .getRawMany<Record<string, string>>(),
 
       tierQb
@@ -235,8 +275,18 @@ export class OrganizerDashboardService {
       };
     });
 
+    const prevNetRevenue = Number(prevOrdersAggRaw?.netRevenue ?? 0);
+    const prevNetPayout = Number(prevOrdersAggRaw?.netPayout ?? 0);
+
     return {
-      days,
+      days: range.spanDays,
+      dateRange: {
+        from: range.from,
+        to: range.to,
+        prevFrom: range.prevFrom,
+        prevTo: range.prevTo,
+        bucketUnit: range.bucketUnit,
+      },
       kpis: {
         netRevenue,
         platformFee,
@@ -248,6 +298,12 @@ export class OrganizerDashboardService {
         totalTicketsSold,
         totalCheckedIn,
         checkInRate: toPercent(totalCheckedIn, totalTicketsSold),
+      },
+      comparison: {
+        prevNetRevenue,
+        netRevenueChangePercent: calcChangePercent(netRevenue, prevNetRevenue),
+        prevNetPayout,
+        netPayoutChangePercent: calcChangePercent(netPayout, prevNetPayout),
       },
       funnel: {
         totalViews,

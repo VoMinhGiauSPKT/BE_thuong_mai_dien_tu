@@ -22,7 +22,8 @@ import { SecurityLog } from '../entities/security-log.entity.js';
 import { SecurityEventType } from '../enums/security-event-type.enum.js';
 import {
   applyEventFilters,
-  buildDateRange,
+  calcChangePercent,
+  resolveAdminDateRange,
   toPercent,
 } from './dashboard-query.util.js';
 
@@ -138,14 +139,43 @@ export class AdminDashboardService {
 
   async getOverview(query: GetAdminDashboardQueryDto) {
     const days = query.days ?? DEFAULT_DASHBOARD_DAYS;
-    const { categoryId, city } = query;
-    const { startDate, labels } = buildDateRange(days);
+    const { categoryId, city, from: queryFrom, to: queryTo } = query;
+    const range = resolveAdminDateRange({
+      from: queryFrom,
+      to: queryTo,
+      days,
+    });
+    const { startDate, endDate, prevStartDate, prevEndDate, labels, bucketUnit } =
+      range;
+    const dateFormatExpr =
+      bucketUnit === 'month'
+        ? `DATE_FORMAT(order.createdAt, '%Y-%m')`
+        : `DATE_FORMAT(order.createdAt, '%Y-%m-%d')`;
 
     const baseOrderQb = applyEventFilters(
       this.orderRepo
         .createQueryBuilder('order')
         .innerJoin('order.event', 'event')
-        .where('order.createdAt >= :startDate', { startDate }),
+        .where('order.createdAt >= :startDate AND order.createdAt <= :endDate', {
+          startDate,
+          endDate,
+        }),
+      'event',
+      categoryId,
+      city,
+    );
+
+    const prevOrderQb = applyEventFilters(
+      this.orderRepo
+        .createQueryBuilder('order')
+        .innerJoin('order.event', 'event')
+        .where(
+          'order.createdAt >= :prevStartDate AND order.createdAt <= :prevEndDate',
+          {
+            prevStartDate,
+            prevEndDate,
+          },
+        ),
       'event',
       categoryId,
       city,
@@ -162,7 +192,10 @@ export class AdminDashboardService {
       this.ticketRepo
         .createQueryBuilder('ticket')
         .innerJoin('ticket.event', 'event')
-        .where('ticket.createdAt >= :startDate', { startDate }),
+        .where(
+          'ticket.createdAt >= :startDate AND ticket.createdAt <= :endDate',
+          { startDate, endDate },
+        ),
       'event',
       categoryId,
       city,
@@ -175,7 +208,10 @@ export class AdminDashboardService {
         .innerJoin('event.category', 'category')
         .leftJoin('order.items', 'item')
         .where('order.status = :paid', { paid: OrderStatus.PAID })
-        .andWhere('order.createdAt >= :startDate', { startDate }),
+        .andWhere(
+          'order.createdAt >= :startDate AND order.createdAt <= :endDate',
+          { startDate, endDate },
+        ),
       'event',
       undefined,
       city,
@@ -185,7 +221,10 @@ export class AdminDashboardService {
       this.orderRepo
         .createQueryBuilder('order')
         .innerJoin('order.event', 'event')
-        .where('order.createdAt >= :startDate', { startDate }),
+        .where('order.createdAt >= :startDate AND order.createdAt <= :endDate', {
+          startDate,
+          endDate,
+        }),
       'event',
       categoryId,
       undefined,
@@ -197,7 +236,10 @@ export class AdminDashboardService {
         .innerJoin('order.event', 'event')
         .leftJoin('order.items', 'item')
         .where('order.status = :paid', { paid: OrderStatus.PAID })
-        .andWhere('order.createdAt >= :startDate', { startDate }),
+        .andWhere(
+          'order.createdAt >= :startDate AND order.createdAt <= :endDate',
+          { startDate, endDate },
+        ),
       'event',
       categoryId,
       undefined,
@@ -205,6 +247,7 @@ export class AdminDashboardService {
 
     const [
       ordersAggRaw,
+      prevOrdersAggRaw,
       pendingEventsCount,
       viewsRaw,
       ticketsAggRaw,
@@ -239,6 +282,15 @@ export class AdminDashboardService {
         })
         .getRawOne<Record<string, string>>(),
 
+      prevOrderQb
+        .clone()
+        .select([
+          `COALESCE(SUM(CASE WHEN order.status = :paid THEN order.totalAmount ELSE 0 END), 0) AS netRevenue`,
+          `COALESCE(SUM(CASE WHEN order.status = :paid THEN order.platformFee ELSE 0 END), 0) AS platformFee`,
+        ])
+        .setParameter('paid', OrderStatus.PAID)
+        .getRawOne<{ netRevenue: string; platformFee: string }>(),
+
       this.eventRepo.countBy({ status: EventStatus.PENDING_APPROVAL }),
 
       baseEventQb
@@ -269,7 +321,7 @@ export class AdminDashboardService {
       baseOrderQb
         .clone()
         .select([
-          `DATE_FORMAT(order.createdAt, '%Y-%m-%d') AS date`,
+          `${dateFormatExpr} AS date`,
           'COALESCE(SUM(order.totalAmount), 0) AS grossRevenue',
           `COALESCE(SUM(CASE WHEN order.status = :paid THEN order.totalAmount ELSE 0 END), 0) AS netRevenue`,
           `COALESCE(SUM(CASE WHEN order.status = :paid THEN order.platformFee ELSE 0 END), 0) AS platformFee`,
@@ -281,7 +333,7 @@ export class AdminDashboardService {
           paid: OrderStatus.PAID,
           cancelled: OrderStatus.CANCELLED,
         })
-        .groupBy(`DATE_FORMAT(order.createdAt, '%Y-%m-%d')`)
+        .groupBy(dateFormatExpr)
         .getRawMany<Record<string, string>>(),
 
       categoryQb
@@ -401,7 +453,10 @@ export class AdminDashboardService {
           'log.severity AS severity',
           'COUNT(log.id) AS count',
         ])
-        .where('log.createdAt >= :startDate', { startDate })
+        .where('log.createdAt >= :startDate AND log.createdAt <= :endDate', {
+          startDate,
+          endDate,
+        })
         .groupBy('log.eventType')
         .addGroupBy('log.severity')
         .orderBy('count', 'DESC')
@@ -414,7 +469,7 @@ export class AdminDashboardService {
 
       this.categoryRepo.find({
         where: { isActive: true },
-        select: { id: true, name: true },
+        select: { id: true, name: true, slug: true },
         order: { name: 'ASC' },
       }),
 
@@ -484,14 +539,28 @@ export class AdminDashboardService {
       recentAlerts,
     });
 
+    const prevNetRevenue = Number(prevOrdersAggRaw?.netRevenue ?? 0);
+    const prevPlatformFee = Number(prevOrdersAggRaw?.platformFee ?? 0);
+
     return {
-      days,
+      days: range.spanDays,
+      dateRange: {
+        from: range.from,
+        to: range.to,
+        prevFrom: range.prevFrom,
+        prevTo: range.prevTo,
+        bucketUnit: range.bucketUnit,
+      },
       appliedFilters: {
         categoryId: categoryId ?? null,
         city: city ?? null,
       },
       filterOptions: {
-        categories: categoriesList.map((c) => ({ id: c.id, name: c.name })),
+        categories: categoriesList.map((c) => ({
+          id: c.id,
+          name: c.name,
+          slug: c.slug,
+        })),
         cities: citiesRows.map((c) => c.city),
       },
       kpis: {
@@ -506,6 +575,15 @@ export class AdminDashboardService {
         pendingEventsCount,
         totalTicketsSold,
         totalCheckedIn,
+      },
+      comparison: {
+        prevNetRevenue,
+        netRevenueChangePercent: calcChangePercent(netRevenue, prevNetRevenue),
+        prevPlatformFee,
+        platformFeeChangePercent: calcChangePercent(
+          platformFee,
+          prevPlatformFee,
+        ),
       },
       funnel: {
         totalViews,

@@ -23,7 +23,7 @@ import { RejectEventDto } from './dto/reject-event.dto.js';
 import { UpdateEventDto } from './dto/update-event.dto.js';
 import { Event } from './entities/event.entity.js';
 import { EventStatus } from './enums/event-status.enum.js';
-import { EVENT_SORT_COLUMNS } from './events.constants.js';
+import { EVENT_SORT_COLUMNS, PAYOUT_DELAY_DAYS } from './events.constants.js';
 
 @Injectable()
 export class EventsService {
@@ -375,6 +375,39 @@ export class EventsService {
       qb.andWhere('event.city LIKE :city', {
         city: toLikePattern(query.city),
       });
+    }
+
+    if (query.phase) {
+      const now = new Date();
+      const t7Cutoff = new Date(
+        now.getTime() - PAYOUT_DELAY_DAYS * 86_400_000,
+      );
+      switch (query.phase) {
+        case 'ACTIVE':
+          qb.andWhere('event.endTime >= :phaseNow', { phaseNow: now });
+          break;
+        case 'FINISHED':
+          qb.andWhere('event.endTime < :phaseNow', { phaseNow: now });
+          break;
+        case 'UPCOMING':
+          qb.andWhere('event.startTime > :phaseNow', { phaseNow: now });
+          break;
+        case 'ONGOING':
+          qb.andWhere(
+            'event.startTime <= :phaseNow AND event.endTime >= :phaseNow',
+            { phaseNow: now },
+          );
+          break;
+        case 'ENDED':
+          qb.andWhere(
+            'event.endTime < :phaseNow AND event.endTime > :t7Cutoff',
+            { phaseNow: now, t7Cutoff },
+          );
+          break;
+        case 'PAYOUT_READY':
+          qb.andWhere('event.endTime <= :t7Cutoff', { t7Cutoff });
+          break;
+      }
     }
 
     return paginateQuery(
