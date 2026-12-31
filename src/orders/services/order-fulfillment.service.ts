@@ -17,14 +17,14 @@ import { isDuplicateEntryError } from '../../common/utils/db-error.util.js';
 import {
   SecurityEventType,
   SecurityLogSeverity,
-} from '../../dashboard/enums/security-event-type.enum.js';
-import { SecurityLogService } from '../../dashboard/security-log.service.js';
+} from '../../security-logs/enums/security-event-type.enum.js';
+import { SecurityLogService } from '../../security-logs/security-log.service.js';
 import { Event } from '../../events/entities/event.entity.js';
 import { EventStatus } from '../../events/enums/event-status.enum.js';
 import { TicketTier } from '../../tickets/entities/ticket-tier.entity.js';
 import { Ticket } from '../../tickets/entities/ticket.entity.js';
 import { TicketStatus } from '../../tickets/enums/ticket-status.enum.js';
-import { calculateIntegerFeeBreakdown } from '../../vouchers/vouchers.pricing.js';
+import { calculateIntegerFeeBreakdown } from '../../common/utils/pricing.util.js';
 import { VouchersService } from '../../vouchers/vouchers.service.js';
 import { CreateOrderDto } from '../dto/create-order.dto.js';
 import { OrderItem } from '../entities/order-item.entity.js';

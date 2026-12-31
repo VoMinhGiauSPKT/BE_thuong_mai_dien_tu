@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Category } from '../categories/entities/category.entity.js';
-import { SecurityLogsModule } from '../dashboard/security-logs.module.js';
+import { SecurityLogsModule } from '../security-logs/security-logs.module.js';
 import { Event } from '../events/entities/event.entity.js';
 import { TicketTier } from '../tickets/entities/ticket-tier.entity.js';
 import { VoucherCode } from './entities/voucher-code.entity.js';
@@ -34,6 +34,6 @@ import { VouchersService } from './vouchers.service.js';
     VoucherRedemptionService,
     VouchersService,
   ],
-  exports: [VouchersService, VoucherRedemptionService, TypeOrmModule],
+  exports: [VouchersService],
 })
 export class VouchersModule {}

@@ -3,7 +3,7 @@ import {
   SLO_LATENCY_THRESHOLD_MS,
   SLOW_REQUEST_THRESHOLD_MS,
   TOP_DIAGNOSTIC_ROUTES_LIMIT,
-} from '../dashboard.constants.js';
+} from '../observability.constants.js';
 
 export interface RequestMetricEntry {
   timestamp: number;

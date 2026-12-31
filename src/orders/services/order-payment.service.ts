@@ -11,8 +11,8 @@ import { Repository } from 'typeorm';
 import {
   SecurityEventType,
   SecurityLogSeverity,
-} from '../../dashboard/enums/security-event-type.enum.js';
-import { SecurityLogService } from '../../dashboard/security-log.service.js';
+} from '../../security-logs/enums/security-event-type.enum.js';
+import { SecurityLogService } from '../../security-logs/security-log.service.js';
 import { OrderHoldService } from '../../redis/order-hold.service.js';
 import { SepayWebhookDto } from '../dto/sepay-webhook.dto.js';
 import { Order } from '../entities/order.entity.js';

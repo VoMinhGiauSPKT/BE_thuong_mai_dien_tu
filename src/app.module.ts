@@ -25,11 +25,13 @@ import { ComplaintsModule } from './complaints/complaints.module.js';
 import { DB_MIGRATIONS } from './database/migrations/index.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
 import { RedisModule } from './redis/redis.module.js';
-import { MetricsMiddleware } from './dashboard/metrics.middleware.js';
+import { MetricsMiddleware } from './observability/metrics.middleware.js';
+import { ObservabilityModule } from './observability/observability.module.js';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
 import { RolesGuard } from './common/guards/roles.guard.js';
 
-export const { ObserveModule, ObserveInstrument } = createObserveModule();
+const { ObserveModule, ObserveInstrument } = createObserveModule();
+export { ObserveInstrument };
 
 @Module({
   imports: [
@@ -40,6 +42,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
     ScheduleModule.forRoot(),
     RedisModule,
+    ObservabilityModule,
 
     // 2. Kết nối MySQL bất đồng bộ sau khi ConfigService đã sẵn sàng
     TypeOrmModule.forRootAsync({

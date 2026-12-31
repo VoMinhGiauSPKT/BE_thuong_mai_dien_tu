@@ -2,7 +2,7 @@ import { vi } from 'vitest';
 import {
   MAX_METRICS_BUFFER_SIZE,
   SLOW_REQUEST_THRESHOLD_MS,
-} from './dashboard.constants.js';
+} from './observability.constants.js';
 import { SystemMetricsService } from './system-metrics.service.js';
 
 describe('SystemMetricsService', () => {

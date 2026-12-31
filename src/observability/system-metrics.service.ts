@@ -21,8 +21,8 @@ import {
   MAX_METRICS_BUFFER_SIZE,
   SLO_LATENCY_THRESHOLD_MS,
   SLOW_REQUEST_THRESHOLD_MS,
-} from './dashboard.constants.js';
-import { createOtelMetricsBundle } from './services/otel-metrics.helper.js';
+} from './observability.constants.js';
+import { createOtelMetricsBundle } from './helpers/otel-metrics.helper.js';
 import {
   buildDiagnostics,
   buildLatencyTrend,
@@ -30,7 +30,7 @@ import {
   getPercentile,
   type DependencyHealthSnapshot,
   type RequestMetricEntry,
-} from './services/system-diagnostics.helper.js';
+} from './helpers/system-diagnostics.helper.js';
 
 interface RecordMetricContext {
   method?: string;

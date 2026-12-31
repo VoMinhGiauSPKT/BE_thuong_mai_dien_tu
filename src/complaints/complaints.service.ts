@@ -9,7 +9,6 @@ import { CreateComplaintDto } from './dto/create-complaint.dto.js';
 import { GetAdminComplaintsQueryDto } from './dto/get-admin-complaints-query.dto.js';
 import { GetCustomerComplaintsQueryDto } from './dto/get-customer-complaints-query.dto.js';
 import { UpdateComplaintDto } from './dto/update-complaint.dto.js';
-import { ComplaintTicketTier } from './entities/complaint-ticket-tier.entity.js';
 import { EventComplaint } from './entities/event-complaint.entity.js';
 import {
   handleGetAdminComplaintById,
@@ -29,8 +28,6 @@ export class ComplaintsService {
   constructor(
     @InjectRepository(EventComplaint)
     private readonly complaintRepo: Repository<EventComplaint>,
-    @InjectRepository(ComplaintTicketTier)
-    _complaintTierRepo: Repository<ComplaintTicketTier>,
     @InjectRepository(Ticket)
     private readonly ticketRepo: Repository<Ticket>,
     @InjectRepository(Event)

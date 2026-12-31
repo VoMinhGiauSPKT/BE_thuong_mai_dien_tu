@@ -6,7 +6,12 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, type EntityManager } from 'typeorm';
+import {
+  MS_PER_DAY,
+  PAYOUT_DELAY_DAYS,
+} from '../common/constants/platform.constants.js';
 import { UserRole } from '../common/enums/user-role.enum.js';
+import { paginateArray } from '../common/utils/query.util.js';
 import { EventComplaint } from '../complaints/entities/event-complaint.entity.js';
 import { ComplaintStatus } from '../complaints/enums/complaint-status.enum.js';
 import { Event } from '../events/entities/event.entity.js';
@@ -17,9 +22,7 @@ import { GetAdminPayoutsQueryDto } from './dto/get-admin-payouts-query.dto.js';
 import { CreatePayoutDto } from './dto/create-payout.dto.js';
 import { EventPayout } from './entities/event-payout.entity.js';
 import { EventPayoutStatus } from './enums/event-payout-status.enum.js';
-import { PAYOUT_DELAY_DAYS } from './payouts.constants.js';
 
-const MS_PER_DAY = 86_400_000;
 const ELIGIBLE_EVENT_STATUSES = [EventStatus.PUBLISHED, EventStatus.COMPLETED];
 const OPEN_COMPLAINT_STATUSES = [
   ComplaintStatus.PENDING,
@@ -307,9 +310,7 @@ export class PayoutsService {
       );
     });
 
-    const total = filtered.length;
-    const pageCount = Math.max(1, Math.ceil(total / perPage));
-    const offset = (page - 1) * perPage;
+    const paged = paginateArray(filtered, page, perPage);
 
     return {
       kpis: {
@@ -320,13 +321,8 @@ export class PayoutsService {
         dueCount,
         paidCount,
       },
-      data: filtered.slice(offset, offset + perPage),
-      meta: {
-        total,
-        page,
-        perPage,
-        pageCount,
-      },
+      data: paged.data,
+      meta: paged.meta,
     };
   }
 

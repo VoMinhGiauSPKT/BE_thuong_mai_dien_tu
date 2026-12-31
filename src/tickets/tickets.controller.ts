@@ -18,22 +18,23 @@ import { CreateTicketTierDto } from './dto/create-ticket-tier.dto.js';
 import { GetMyTicketEventsQueryDto } from './dto/get-my-ticket-events-query.dto.js';
 import { UpdateSeatMapDto } from './dto/update-seat-map.dto.js';
 import { UpdateTicketTierDto } from './dto/update-ticket-tier.dto.js';
-import { TicketsService } from './tickets.service.js';
+import { MyTicketsService } from './services/my-tickets.service.js';
+import { TicketTiersService } from './services/ticket-tiers.service.js';
 
 @Controller('events')
 export class PublicEventTicketsController {
-  constructor(private readonly ticketsService: TicketsService) {}
+  constructor(private readonly ticketTiersService: TicketTiersService) {}
 
   @Public()
   @Get(':slug/tickets')
   getPublicEventTickets(@Param('slug') slug: string) {
-    return this.ticketsService.getPublicEventTickets(slug);
+    return this.ticketTiersService.getPublicEventTickets(slug);
   }
 }
 
 @Controller('organizer')
 export class OrganizerTicketsController {
-  constructor(private readonly ticketsService: TicketsService) {}
+  constructor(private readonly ticketTiersService: TicketTiersService) {}
 
   @Roles(UserRole.ORGANIZER)
   @Patch('events/:eventId/seat-map')
@@ -42,7 +43,7 @@ export class OrganizerTicketsController {
     @CurrentUser() currentUser: JwtPayload,
     @Body() dto: UpdateSeatMapDto,
   ) {
-    return this.ticketsService.updateSeatMap(eventId, currentUser.sub, dto);
+    return this.ticketTiersService.updateSeatMap(eventId, currentUser.sub, dto);
   }
 
   @Roles(UserRole.ORGANIZER)
@@ -52,7 +53,11 @@ export class OrganizerTicketsController {
     @CurrentUser() currentUser: JwtPayload,
     @Body() dto: CreateTicketTierDto,
   ) {
-    return this.ticketsService.createTicketTier(eventId, currentUser.sub, dto);
+    return this.ticketTiersService.createTicketTier(
+      eventId,
+      currentUser.sub,
+      dto,
+    );
   }
 
   @Roles(UserRole.ORGANIZER)
@@ -61,7 +66,7 @@ export class OrganizerTicketsController {
     @Param('eventId', ParseIntPipe) eventId: number,
     @CurrentUser() currentUser: JwtPayload,
   ) {
-    return this.ticketsService.getOrganizerTicketTiers(
+    return this.ticketTiersService.getOrganizerTicketTiers(
       eventId,
       currentUser.sub,
     );
@@ -74,7 +79,7 @@ export class OrganizerTicketsController {
     @CurrentUser() currentUser: JwtPayload,
     @Body() dto: UpdateTicketTierDto,
   ) {
-    return this.ticketsService.updateTicketTier(id, currentUser.sub, dto);
+    return this.ticketTiersService.updateTicketTier(id, currentUser.sub, dto);
   }
 
   @Roles(UserRole.ORGANIZER)
@@ -83,31 +88,31 @@ export class OrganizerTicketsController {
     @Param('id', ParseIntPipe) id: number,
     @CurrentUser() currentUser: JwtPayload,
   ) {
-    return this.ticketsService.deleteTicketTier(id, currentUser.sub);
+    return this.ticketTiersService.deleteTicketTier(id, currentUser.sub);
   }
 }
 
 @Controller('admin/events')
 export class AdminEventTicketsController {
-  constructor(private readonly ticketsService: TicketsService) {}
+  constructor(private readonly ticketTiersService: TicketTiersService) {}
 
   @Roles(UserRole.ADMIN)
   @Get(':eventId/tickets')
   getAdminEventTickets(@Param('eventId', ParseIntPipe) eventId: number) {
-    return this.ticketsService.getAdminEventTickets(eventId);
+    return this.ticketTiersService.getAdminEventTickets(eventId);
   }
 }
 
 @Controller('tickets')
 export class MyTicketsController {
-  constructor(private readonly ticketsService: TicketsService) {}
+  constructor(private readonly myTicketsService: MyTicketsService) {}
 
   @Get('my-tickets/events')
   getMyTicketEvents(
     @CurrentUser() currentUser: JwtPayload,
     @Query() query: GetMyTicketEventsQueryDto,
   ) {
-    return this.ticketsService.getMyTicketEvents(currentUser.sub, query);
+    return this.myTicketsService.getMyTicketEvents(currentUser.sub, query);
   }
 
   @Get('my-tickets')
@@ -115,6 +120,6 @@ export class MyTicketsController {
     @CurrentUser() currentUser: JwtPayload,
     @Query('eventId', new ParseIntPipe({ optional: true })) eventId?: number,
   ) {
-    return this.ticketsService.getMyTickets(currentUser.sub, eventId);
+    return this.myTicketsService.getMyTickets(currentUser.sub, eventId);
   }
 }

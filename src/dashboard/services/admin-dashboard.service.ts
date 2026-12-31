@@ -18,14 +18,14 @@ import {
   TOP_EVENTS_LIMIT,
 } from '../dashboard.constants.js';
 import { GetAdminDashboardQueryDto } from '../dto/get-dashboard-query.dto.js';
-import { SecurityLog } from '../entities/security-log.entity.js';
-import { SecurityEventType } from '../enums/security-event-type.enum.js';
+import { SecurityLog } from '../../security-logs/entities/security-log.entity.js';
+import { SecurityEventType } from '../../security-logs/enums/security-event-type.enum.js';
 import {
   applyEventFilters,
   calcChangePercent,
-  resolveAdminDateRange,
+  resolveDashboardDateRange,
   toPercent,
-} from './dashboard-query.util.js';
+} from '../utils/dashboard-query.util.js';
 
 @Injectable()
 export class AdminDashboardService {
@@ -140,7 +140,7 @@ export class AdminDashboardService {
   async getOverview(query: GetAdminDashboardQueryDto) {
     const days = query.days ?? DEFAULT_DASHBOARD_DAYS;
     const { categoryId, city, from: queryFrom, to: queryTo } = query;
-    const range = resolveAdminDateRange({
+    const range = resolveDashboardDateRange({
       from: queryFrom,
       to: queryTo,
       days,

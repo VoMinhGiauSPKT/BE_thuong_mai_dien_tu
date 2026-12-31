@@ -9,13 +9,40 @@ export function toLikePattern(value: string): string {
   return `%${escapeLikePattern(value)}%`;
 }
 
+export interface PaginationMeta {
+  total: number;
+  page: number;
+  perPage: number;
+  pageCount: number;
+}
+
 export interface PaginatedResult<T> {
   data: T[];
-  meta: {
-    total: number;
-    page: number;
-    perPage: number;
-    pageCount: number;
+  meta: PaginationMeta;
+}
+
+export function buildPaginationMeta(
+  total: number,
+  page: number,
+  perPage: number,
+): PaginationMeta {
+  return {
+    total,
+    page,
+    perPage,
+    pageCount: Math.max(1, Math.ceil(total / perPage)),
+  };
+}
+
+export function paginateArray<T>(
+  items: readonly T[],
+  page = 1,
+  perPage = 10,
+): PaginatedResult<T> {
+  const offset = (page - 1) * perPage;
+  return {
+    data: items.slice(offset, offset + perPage),
+    meta: buildPaginationMeta(items.length, page, perPage),
   };
 }
 
@@ -51,15 +78,9 @@ export async function paginateQuery<T extends ObjectLiteral>(
   qb.skip((page - 1) * perPage).take(perPage);
 
   const [data, total] = await qb.getManyAndCount();
-  const pageCount = Math.max(1, Math.ceil(total / perPage));
 
   return {
     data,
-    meta: {
-      total,
-      page,
-      perPage,
-      pageCount,
-    },
+    meta: buildPaginationMeta(total, page, perPage),
   };
 }

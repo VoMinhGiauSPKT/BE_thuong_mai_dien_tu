@@ -16,7 +16,7 @@ import {
   MIN_OTEL_EXPORT_INTERVAL_MS,
   OTEL_DEFAULT_SERVICE_NAME,
   OTEL_EXPORT_INTERVAL_MS,
-} from '../dashboard.constants.js';
+} from '../observability.constants.js';
 import type { DependencyHealthSnapshot } from './system-diagnostics.helper.js';
 
 export interface OtelMetricsBundle {

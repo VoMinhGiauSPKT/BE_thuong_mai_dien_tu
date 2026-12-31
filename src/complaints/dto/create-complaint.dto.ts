@@ -6,19 +6,14 @@ import {
   IsInt,
   IsOptional,
   IsString,
-  Matches,
   MaxLength,
   Min,
   MinLength,
 } from 'class-validator';
-import {
-  IMAGE_URL_REGEX,
-  MAX_IMAGE_URL_LENGTH,
-} from '../../common/constants/validation.constants.js';
+import { IsImageUrl } from '../../common/decorators/is-image-url.decorator.js';
 import {
   parseOptionalNumber,
   trimString,
-  trimToNull,
 } from '../../common/utils/transform.util.js';
 import {
   MAX_COMPLAINT_CONTENT_LENGTH,
@@ -40,14 +35,7 @@ export class ComplaintOptionalFieldsDto {
   selectedTierIds?: number[];
 
   @IsOptional()
-  @Transform(trimToNull)
-  @IsString({ message: 'Đường dẫn ảnh minh chứng phải là chuỗi ký tự' })
-  @MaxLength(MAX_IMAGE_URL_LENGTH, {
-    message: `Đường dẫn ảnh minh chứng tối đa ${MAX_IMAGE_URL_LENGTH} ký tự`,
-  })
-  @Matches(IMAGE_URL_REGEX, {
-    message: 'Đường dẫn ảnh minh chứng phải là URL http(s):// hoặc / hợp lệ',
-  })
+  @IsImageUrl({ label: 'Đường dẫn ảnh minh chứng' })
   imageUrl?: string | null;
 }
 

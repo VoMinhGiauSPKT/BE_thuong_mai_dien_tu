@@ -3,13 +3,14 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { Event } from '../events/entities/event.entity.js';
 import { TicketTier } from './entities/ticket-tier.entity.js';
 import { Ticket } from './entities/ticket.entity.js';
+import { MyTicketsService } from './services/my-tickets.service.js';
+import { TicketTiersService } from './services/ticket-tiers.service.js';
 import {
   AdminEventTicketsController,
   MyTicketsController,
   OrganizerTicketsController,
   PublicEventTicketsController,
 } from './tickets.controller.js';
-import { TicketsService } from './tickets.service.js';
 
 @Module({
   imports: [TypeOrmModule.forFeature([TicketTier, Ticket, Event])],
@@ -19,6 +20,6 @@ import { TicketsService } from './tickets.service.js';
     AdminEventTicketsController,
     MyTicketsController,
   ],
-  providers: [TicketsService],
+  providers: [TicketTiersService, MyTicketsService],
 })
 export class TicketsModule {}

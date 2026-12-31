@@ -23,7 +23,6 @@ import { VoucherDiscountType } from '../enums/voucher-discount-type.enum.js';
 import { VoucherVisibility } from '../enums/voucher-visibility.enum.js';
 import {
   MAX_CODES_PER_VOUCHER,
-  MAX_PLATFORM_DISCOUNT_PERCENT,
   VOUCHER_CODE_REGEX,
 } from '../vouchers.constants.js';
 
@@ -98,6 +97,4 @@ export class CreatePlatformVoucherDto extends CreateVoucherBaseDto {
   @IsInt({ message: 'categoryId phải là số nguyên' })
   @Min(1, { message: 'categoryId không hợp lệ' })
   categoryId?: number | null;
-
-  static readonly MAX_PERCENT = MAX_PLATFORM_DISCOUNT_PERCENT;
 }

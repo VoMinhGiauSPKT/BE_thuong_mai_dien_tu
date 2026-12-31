@@ -15,9 +15,9 @@ import { DEFAULT_DASHBOARD_DAYS } from '../dashboard.constants.js';
 import { GetOrganizerDashboardQueryDto } from '../dto/get-dashboard-query.dto.js';
 import {
   calcChangePercent,
-  resolveAdminDateRange,
+  resolveDashboardDateRange,
   toPercent,
-} from './dashboard-query.util.js';
+} from '../utils/dashboard-query.util.js';
 
 @Injectable()
 export class OrganizerDashboardService {
@@ -34,7 +34,7 @@ export class OrganizerDashboardService {
 
   async getOverview(organizerId: number, query: GetOrganizerDashboardQueryDto) {
     const days = query.days ?? DEFAULT_DASHBOARD_DAYS;
-    const range = resolveAdminDateRange({
+    const range = resolveDashboardDateRange({
       from: query.from,
       to: query.to,
       days,

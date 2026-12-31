@@ -201,7 +201,6 @@ describe('ComplaintsService', () => {
     const payoutRepo = { find: vi.fn().mockResolvedValue([]) };
     const service = new ComplaintsService(
       complaintRepo as never,
-      {} as never,
       ticketRepo as never,
       {} as never,
       payoutRepo as never,
@@ -280,7 +279,6 @@ describe('ComplaintsService', () => {
     const payoutRepo = { find: vi.fn().mockResolvedValue([]) };
     const service = new ComplaintsService(
       complaintRepo as never,
-      {} as never,
       ticketRepo as never,
       eventRepo as never,
       payoutRepo as never,
@@ -401,7 +399,6 @@ describe('ComplaintsService', () => {
     const payoutRepo = { find: vi.fn().mockResolvedValue([]) };
     const service = new ComplaintsService(
       complaintRepo as never,
-      {} as never,
       ticketRepo as never,
       {} as never,
       payoutRepo as never,
@@ -496,7 +493,6 @@ describe('ComplaintsService', () => {
     const payoutRepo = { find: vi.fn().mockResolvedValue([]) };
     const service = new ComplaintsService(
       complaintRepo as never,
-      {} as never,
       {} as never,
       {} as never,
       payoutRepo as never,
@@ -662,7 +658,6 @@ describe('ComplaintsService', () => {
     const makeService = (event: ReturnType<typeof makeEvent>, paidOutIds: number[]) =>
       new ComplaintsService(
         { findOne: vi.fn().mockResolvedValue(null) } as never,
-        {} as never,
         {
           createQueryBuilder: vi.fn(() =>
             createTicketQueryBuilderMock([

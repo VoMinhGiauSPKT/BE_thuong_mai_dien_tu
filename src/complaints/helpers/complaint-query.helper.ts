@@ -4,11 +4,14 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { EntityManager, In, Repository, type SelectQueryBuilder } from 'typeorm';
+import {
+  MS_PER_DAY,
+  PAYOUT_DELAY_DAYS,
+} from '../../common/constants/platform.constants.js';
 import { toLikePattern } from '../../common/utils/query.util.js';
 import { Event } from '../../events/entities/event.entity.js';
 import { EventPayout } from '../../payouts/entities/event-payout.entity.js';
 import { EventPayoutStatus } from '../../payouts/enums/event-payout-status.enum.js';
-import { PAYOUT_DELAY_DAYS } from '../../payouts/payouts.constants.js';
 import { Ticket } from '../../tickets/entities/ticket.entity.js';
 import { TicketStatus } from '../../tickets/enums/ticket-status.enum.js';
 import { COMPLAINT_ELIGIBLE_EVENT_STATUSES } from '../complaints.constants.js';
@@ -304,8 +307,6 @@ export async function assertUserEligibleForEventComplaint(
 
   return { event, attendance };
 }
-
-const MS_PER_DAY = 86_400_000;
 
 export interface ComplaintWindowInfo {
   canSubmitComplaint: boolean;

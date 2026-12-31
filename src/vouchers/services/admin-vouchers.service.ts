@@ -11,7 +11,7 @@ import { paginateQuery, toLikePattern } from '../../common/utils/query.util.js';
 import { CreatePlatformVoucherDto } from '../dto/create-voucher.dto.js';
 import { GetVouchersQueryDto } from '../dto/get-vouchers-query.dto.js';
 import { LockVoucherDto } from '../dto/lock-voucher.dto.js';
-import { GetVoucherCodesQueryDto } from '../dto/preview-voucher.dto.js';
+import { GetVoucherCodesQueryDto } from '../dto/get-voucher-codes-query.dto.js';
 import { UpdateVoucherDto } from '../dto/update-voucher.dto.js';
 import { Voucher } from '../entities/voucher.entity.js';
 import { VoucherIssuerType } from '../enums/voucher-issuer-type.enum.js';

@@ -6,15 +6,18 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
 import { UserRole } from '../common/enums/user-role.enum.js';
 import type { JwtPayload } from '../common/interfaces/jwt-payload.interface.js';
-import { toLikePattern } from '../common/utils/query.util.js';
+import {
+  buildPaginationMeta,
+  toLikePattern,
+} from '../common/utils/query.util.js';
 import {
   SecurityEventType,
   SecurityLogSeverity,
-} from '../dashboard/enums/security-event-type.enum.js';
-import { SecurityLogService } from '../dashboard/security-log.service.js';
+} from '../security-logs/enums/security-event-type.enum.js';
+import { SecurityLogService } from '../security-logs/security-log.service.js';
 import { Event } from '../events/entities/event.entity.js';
 import { EventStatus } from '../events/enums/event-status.enum.js';
 import { TicketTier } from '../tickets/entities/ticket-tier.entity.js';
@@ -164,12 +167,12 @@ export class CheckInService {
       .take(perPage)
       .getManyAndCount();
 
-    const pageCount = Math.max(1, Math.ceil(total / perPage));
+    const meta = buildPaginationMeta(total, page, perPage);
 
     if (events.length === 0) {
       return {
         data: [],
-        meta: { total, page, perPage, pageCount },
+        meta,
       };
     }
 
@@ -226,7 +229,7 @@ export class CheckInService {
 
     return {
       data,
-      meta: { total, page, perPage, pageCount },
+      meta,
     };
   }
 
@@ -422,7 +425,7 @@ export class CheckInService {
 
       const [buyer, tier] = await Promise.all([
         manager.findOne(User, {
-          where: { id: In([ticket.userId]) },
+          where: { id: ticket.userId },
           select: { id: true, fullName: true },
         }),
         manager.findOne(TicketTier, {

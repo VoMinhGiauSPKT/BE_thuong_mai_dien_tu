@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, Repository } from 'typeorm';
-import { SecurityLogSeverity } from '../../dashboard/enums/security-event-type.enum.js';
+import { SecurityLogSeverity } from '../../security-logs/enums/security-event-type.enum.js';
 import { Event } from '../../events/entities/event.entity.js';
 import { PreviewVoucherDto } from '../dto/preview-voucher.dto.js';
 import { VoucherCode } from '../entities/voucher-code.entity.js';

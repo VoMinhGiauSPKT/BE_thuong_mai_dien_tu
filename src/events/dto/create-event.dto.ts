@@ -16,10 +16,9 @@ import {
 } from 'class-validator';
 import {
   HOTLINE_REGEX,
-  IMAGE_URL_REGEX,
   MAX_HOTLINE_LENGTH,
-  MAX_IMAGE_URL_LENGTH,
 } from '../../common/constants/validation.constants.js';
+import { IsImageUrl } from '../../common/decorators/is-image-url.decorator.js';
 import {
   parseOptionalDate,
   parseOptionalNullableNumber,
@@ -45,25 +44,11 @@ export class CreateEventDto {
   title: string;
 
   @IsOptional()
-  @Transform(trimToNull)
-  @IsString({ message: 'bannerUrl phải là chuỗi ký tự' })
-  @MaxLength(MAX_IMAGE_URL_LENGTH, {
-    message: `bannerUrl tối đa ${MAX_IMAGE_URL_LENGTH} ký tự`,
-  })
-  @Matches(IMAGE_URL_REGEX, {
-    message: 'bannerUrl phải là URL http(s):// hoặc đường dẫn / hợp lệ',
-  })
+  @IsImageUrl({ label: 'bannerUrl' })
   bannerUrl?: string | null;
 
   @IsOptional()
-  @Transform(trimToNull)
-  @IsString({ message: 'seatMapUrl phải là chuỗi ký tự' })
-  @MaxLength(MAX_IMAGE_URL_LENGTH, {
-    message: `seatMapUrl tối đa ${MAX_IMAGE_URL_LENGTH} ký tự`,
-  })
-  @Matches(IMAGE_URL_REGEX, {
-    message: 'seatMapUrl phải là URL http(s):// hoặc đường dẫn / hợp lệ',
-  })
+  @IsImageUrl({ label: 'seatMapUrl' })
   seatMapUrl?: string | null;
 
   @Transform(trimString)

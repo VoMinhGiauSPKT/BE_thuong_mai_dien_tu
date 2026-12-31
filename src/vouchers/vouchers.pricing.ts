@@ -1,16 +1,18 @@
 import { randomBytes } from 'node:crypto';
 import { BadRequestException } from '@nestjs/common';
+import { calculateIntegerFeeBreakdown } from '../common/utils/pricing.util.js';
 import { VoucherDiscountType } from './enums/voucher-discount-type.enum.js';
 import { VoucherIssuerType } from './enums/voucher-issuer-type.enum.js';
 import { VoucherStatus } from './enums/voucher-status.enum.js';
 import { VoucherVisibility } from './enums/voucher-visibility.enum.js';
-import { PLATFORM_FEE_RATE } from '../common/constants/platform.constants.js';
 import {
   CODE_RANDOM_ALPHABET,
   CODE_RANDOM_LENGTH,
   MAX_ORGANIZER_DISCOUNT_PERCENT,
   MIN_VIETQR_AMOUNT,
 } from './vouchers.constants.js';
+
+export { calculateIntegerFeeBreakdown };
 
 export interface VoucherPricingInput {
   issuerType: VoucherIssuerType;
@@ -110,16 +112,6 @@ export function calculateEstimatedMaxBudget(input: {
       ? Number(input.discountValue)
       : Number(input.maxDiscountAmount ?? 0);
   return Math.max(0, Math.round(perOrderMax) * input.usageLimit);
-}
-
-export function calculateIntegerFeeBreakdown(billableAmount: number): {
-  platformFee: number;
-  organizerNetAmount: number;
-} {
-  const normalizedBillable = Math.max(0, Math.round(billableAmount));
-  const platformFee = Math.round(normalizedBillable * PLATFORM_FEE_RATE);
-  const organizerNetAmount = normalizedBillable - platformFee;
-  return { platformFee, organizerNetAmount };
 }
 
 export function calculateOrderVoucherPricing(

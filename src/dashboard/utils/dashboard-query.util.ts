@@ -1,4 +1,5 @@
 import type { ObjectLiteral, SelectQueryBuilder } from 'typeorm';
+import { MS_PER_DAY } from '../../common/constants/platform.constants.js';
 import { MONTHLY_BUCKET_THRESHOLD_DAYS } from '../dashboard.constants.js';
 
 export type BucketUnit = 'day' | 'month';
@@ -33,7 +34,7 @@ function parseDateOnly(value: string): Date | null {
   return date;
 }
 
-export function resolveAdminDateRange(params: {
+export function resolveDashboardDateRange(params: {
   from?: string;
   to?: string;
   days: number;
@@ -84,7 +85,7 @@ export function resolveAdminDateRange(params: {
     endDate.getDate(),
   );
   const spanDays =
-    Math.round((endDay.getTime() - startDay.getTime()) / 86_400_000) + 1;
+    Math.round((endDay.getTime() - startDay.getTime()) / MS_PER_DAY) + 1;
 
   const prevEndDate = new Date(startDay);
   prevEndDate.setDate(prevEndDate.getDate() - 1);
@@ -136,27 +137,6 @@ export function calcChangePercent(
     return current > 0 ? null : 0;
   }
   return Number((((current - previous) / previous) * 100).toFixed(1));
-}
-
-export function buildDateRange(days: number): {
-  startDate: Date;
-  labels: string[];
-} {
-  const startDate = new Date();
-  startDate.setHours(0, 0, 0, 0);
-  startDate.setDate(startDate.getDate() - (days - 1));
-
-  const labels: string[] = [];
-  for (let i = 0; i < days; i++) {
-    const d = new Date(startDate);
-    d.setDate(startDate.getDate() + i);
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    labels.push(`${y}-${m}-${day}`);
-  }
-
-  return { startDate, labels };
 }
 
 export function toPercent(numerator: number, denominator: number): number {

@@ -3,7 +3,7 @@ import { DataSource } from 'typeorm';
 import { Category } from '../categories/entities/category.entity.js';
 import { ComplaintTicketTier } from '../complaints/entities/complaint-ticket-tier.entity.js';
 import { EventComplaint } from '../complaints/entities/event-complaint.entity.js';
-import { SecurityLog } from '../dashboard/entities/security-log.entity.js';
+import { SecurityLog } from '../security-logs/entities/security-log.entity.js';
 import { Event } from '../events/entities/event.entity.js';
 import { OrderItem } from '../orders/entities/order-item.entity.js';
 import { Order } from '../orders/entities/order.entity.js';

@@ -19,28 +19,32 @@ import { GetOrganizerEventsQueryDto } from './dto/get-organizer-events-query.dto
 import { GetPublicEventsQueryDto } from './dto/get-public-events-query.dto.js';
 import { RejectEventDto } from './dto/reject-event.dto.js';
 import { UpdateEventDto } from './dto/update-event.dto.js';
-import { EventsService } from './events.service.js';
+import { AdminEventsService } from './services/admin-events.service.js';
+import { OrganizerEventsService } from './services/organizer-events.service.js';
+import { PublicEventsService } from './services/public-events.service.js';
 
 @Controller('events')
 export class EventsController {
-  constructor(private readonly eventsService: EventsService) {}
+  constructor(private readonly publicEventsService: PublicEventsService) {}
 
   @Public()
   @Get()
   getPublicEvents(@Query() query: GetPublicEventsQueryDto) {
-    return this.eventsService.getPublicEvents(query);
+    return this.publicEventsService.getPublicEvents(query);
   }
 
   @Public()
   @Get(':slug')
   getPublicEventBySlug(@Param('slug') slug: string) {
-    return this.eventsService.getPublicEventBySlug(slug);
+    return this.publicEventsService.getPublicEventBySlug(slug);
   }
 }
 
 @Controller('organizer/events')
 export class OrganizerEventsController {
-  constructor(private readonly eventsService: EventsService) {}
+  constructor(
+    private readonly organizerEventsService: OrganizerEventsService,
+  ) {}
 
   @Roles(UserRole.ORGANIZER)
   @Post()
@@ -48,7 +52,7 @@ export class OrganizerEventsController {
     @CurrentUser() currentUser: JwtPayload,
     @Body() dto: CreateEventDto,
   ) {
-    return this.eventsService.createEvent(currentUser.sub, dto);
+    return this.organizerEventsService.createEvent(currentUser.sub, dto);
   }
 
   @Roles(UserRole.ORGANIZER)
@@ -57,7 +61,10 @@ export class OrganizerEventsController {
     @CurrentUser() currentUser: JwtPayload,
     @Query() query: GetOrganizerEventsQueryDto,
   ) {
-    return this.eventsService.getOrganizerEvents(currentUser.sub, query);
+    return this.organizerEventsService.getOrganizerEvents(
+      currentUser.sub,
+      query,
+    );
   }
 
   @Roles(UserRole.ORGANIZER)
@@ -66,7 +73,10 @@ export class OrganizerEventsController {
     @Param('id', ParseIntPipe) id: number,
     @CurrentUser() currentUser: JwtPayload,
   ) {
-    return this.eventsService.getOrganizerEventById(id, currentUser.sub);
+    return this.organizerEventsService.getOrganizerEventById(
+      id,
+      currentUser.sub,
+    );
   }
 
   @Roles(UserRole.ORGANIZER)
@@ -76,24 +86,24 @@ export class OrganizerEventsController {
     @CurrentUser() currentUser: JwtPayload,
     @Body() dto: UpdateEventDto,
   ) {
-    return this.eventsService.updateEvent(id, currentUser.sub, dto);
+    return this.organizerEventsService.updateEvent(id, currentUser.sub, dto);
   }
 }
 
 @Controller('admin/events')
 export class AdminEventsController {
-  constructor(private readonly eventsService: EventsService) {}
+  constructor(private readonly adminEventsService: AdminEventsService) {}
 
   @Roles(UserRole.ADMIN)
   @Get()
   getAdminEvents(@Query() query: GetAdminEventsQueryDto) {
-    return this.eventsService.getAdminEvents(query);
+    return this.adminEventsService.getAdminEvents(query);
   }
 
   @Roles(UserRole.ADMIN)
   @Get(':id')
   getAdminEventById(@Param('id', ParseIntPipe) id: number) {
-    return this.eventsService.getAdminEventById(id);
+    return this.adminEventsService.getAdminEventById(id);
   }
 
   @Roles(UserRole.ADMIN)
@@ -102,7 +112,7 @@ export class AdminEventsController {
     @Param('id', ParseIntPipe) id: number,
     @CurrentUser() currentUser: JwtPayload,
   ) {
-    return this.eventsService.approveEvent(id, currentUser.sub);
+    return this.adminEventsService.approveEvent(id, currentUser.sub);
   }
 
   @Roles(UserRole.ADMIN)
@@ -111,6 +121,6 @@ export class AdminEventsController {
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: RejectEventDto,
   ) {
-    return this.eventsService.rejectEvent(id, dto);
+    return this.adminEventsService.rejectEvent(id, dto);
   }
 }

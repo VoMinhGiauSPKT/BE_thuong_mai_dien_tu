@@ -16,6 +16,5 @@ import { PayoutsService } from './payouts.service.js';
   ],
   controllers: [AdminPayoutsController, OrganizerPayoutsController],
   providers: [PayoutsService],
-  exports: [PayoutsService],
 })
 export class PayoutsModule {}

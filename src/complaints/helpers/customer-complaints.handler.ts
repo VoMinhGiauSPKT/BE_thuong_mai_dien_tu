@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { Repository } from 'typeorm';
 import { isDuplicateEntryError } from '../../common/utils/db-error.util.js';
+import { paginateArray } from '../../common/utils/query.util.js';
 import { Event } from '../../events/entities/event.entity.js';
 import { EventPayout } from '../../payouts/entities/event-payout.entity.js';
 import { Ticket } from '../../tickets/entities/ticket.entity.js';
@@ -61,10 +62,11 @@ export async function handleGetCustomerComplaintEvents(
     return bTime - aTime;
   });
 
-  const total = sortedEvents.length;
-  const pageCount = Math.max(1, Math.ceil(total / perPage));
-  const offset = (page - 1) * perPage;
-  const pagedEvents = sortedEvents.slice(offset, offset + perPage);
+  const { data: pagedEvents, meta } = paginateArray(
+    sortedEvents,
+    page,
+    perPage,
+  );
 
   const pagedEventIds = pagedEvents.map((item) => item.eventId);
   const [existingComplaints, paidOutEventIds] =
@@ -93,7 +95,7 @@ export async function handleGetCustomerComplaintEvents(
         computeComplaintWindow(item.event, paidOutEventIds.has(item.eventId), nowMs),
       ),
     ),
-    meta: { total, page, perPage, pageCount },
+    meta,
   };
 }
 

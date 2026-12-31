@@ -14,7 +14,7 @@ import { EventStatus } from '../../events/enums/event-status.enum.js';
 import { TicketTier } from '../../tickets/entities/ticket-tier.entity.js';
 import { CreateOrganizerVoucherDto } from '../dto/create-voucher.dto.js';
 import { GetVouchersQueryDto } from '../dto/get-vouchers-query.dto.js';
-import { GetVoucherCodesQueryDto } from '../dto/preview-voucher.dto.js';
+import { GetVoucherCodesQueryDto } from '../dto/get-voucher-codes-query.dto.js';
 import { UpdateVoucherDto } from '../dto/update-voucher.dto.js';
 import { Voucher } from '../entities/voucher.entity.js';
 import { VoucherIssuerType } from '../enums/voucher-issuer-type.enum.js';

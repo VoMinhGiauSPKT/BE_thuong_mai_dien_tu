@@ -12,12 +12,12 @@ import { paginateQuery, toLikePattern } from '../../common/utils/query.util.js';
 import {
   SecurityEventType,
   SecurityLogSeverity,
-} from '../../dashboard/enums/security-event-type.enum.js';
-import { SecurityLogService } from '../../dashboard/security-log.service.js';
+} from '../../security-logs/enums/security-event-type.enum.js';
+import { SecurityLogService } from '../../security-logs/security-log.service.js';
 import { Event } from '../../events/entities/event.entity.js';
 import { EventStatus } from '../../events/enums/event-status.enum.js';
 import { TicketTier } from '../../tickets/entities/ticket-tier.entity.js';
-import { GetVoucherCodesQueryDto } from '../dto/preview-voucher.dto.js';
+import { GetVoucherCodesQueryDto } from '../dto/get-voucher-codes-query.dto.js';
 import { UpdateVoucherDto } from '../dto/update-voucher.dto.js';
 import { VoucherCode } from '../entities/voucher-code.entity.js';
 import { Voucher } from '../entities/voucher.entity.js';

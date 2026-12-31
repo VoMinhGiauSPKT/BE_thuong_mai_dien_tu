@@ -16,8 +16,8 @@ import { isDuplicateEntryError } from '../common/utils/db-error.util.js';
 import {
   SecurityEventType,
   SecurityLogSeverity,
-} from '../dashboard/enums/security-event-type.enum.js';
-import { SecurityLogService } from '../dashboard/security-log.service.js';
+} from '../security-logs/enums/security-event-type.enum.js';
+import { SecurityLogService } from '../security-logs/security-log.service.js';
 import { User } from '../users/entities/user.entity.js';
 import { OrganizerStatus } from '../users/enums/organizer-status.enum.js';
 import { serializeUser } from '../users/users.serializer.js';

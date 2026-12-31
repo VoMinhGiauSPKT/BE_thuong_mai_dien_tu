@@ -3,15 +3,15 @@ import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 import { UserRole } from '../common/enums/user-role.enum.js';
 import type { JwtPayload } from '../common/interfaces/jwt-payload.interface.js';
+import { SystemMetricsService } from '../observability/system-metrics.service.js';
+import { GetSecurityLogsQueryDto } from '../security-logs/dto/get-security-logs-query.dto.js';
+import { SecurityLogService } from '../security-logs/security-log.service.js';
 import {
   GetAdminDashboardQueryDto,
   GetOrganizerDashboardQueryDto,
 } from './dto/get-dashboard-query.dto.js';
-import { GetSecurityLogsQueryDto } from './dto/get-security-logs-query.dto.js';
-import { SecurityLogService } from './security-log.service.js';
 import { AdminDashboardService } from './services/admin-dashboard.service.js';
 import { OrganizerDashboardService } from './services/organizer-dashboard.service.js';
-import { SystemMetricsService } from './system-metrics.service.js';
 
 @Roles(UserRole.ADMIN)
 @Controller('admin/dashboard')

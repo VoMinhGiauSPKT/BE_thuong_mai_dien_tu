@@ -4,7 +4,7 @@ import { CreateEventDto } from '../events/dto/create-event.dto.js';
 import { UpdateEventDto } from '../events/dto/update-event.dto.js';
 import { TicketStatus } from './enums/ticket-status.enum.js';
 import { resolveEventSupportHotline } from './tickets.serializer.js';
-import { TicketsService } from './tickets.service.js';
+import { MyTicketsService } from './services/my-tickets.service.js';
 
 function createTicketListQueryBuilderMock(rows: unknown[]) {
   return {
@@ -166,12 +166,7 @@ describe('Event hotline & TicketsService.getMyTickets', () => {
       createQueryBuilder: vi.fn(() => qb),
     };
 
-    const service = new TicketsService(
-      {} as never,
-      ticketRepo as never,
-      {} as never,
-      {} as never,
-    );
+    const service = new MyTicketsService(ticketRepo as never);
 
     const res = await service.getMyTickets(5, 40);
 

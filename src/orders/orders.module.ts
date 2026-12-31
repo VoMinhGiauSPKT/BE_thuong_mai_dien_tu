@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { SecurityLogsModule } from '../dashboard/security-logs.module.js';
+import { SecurityLogsModule } from '../security-logs/security-logs.module.js';
 import { Event } from '../events/entities/event.entity.js';
 import { VouchersModule } from '../vouchers/vouchers.module.js';
 import { OrderItem } from './entities/order-item.entity.js';
