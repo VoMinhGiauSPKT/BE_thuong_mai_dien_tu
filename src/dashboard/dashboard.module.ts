@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AnalyticsModule } from '../analytics/analytics.module.js';
 import { Category } from '../categories/entities/category.entity.js';
 import { Event } from '../events/entities/event.entity.js';
 import { Order } from '../orders/entities/order.entity.js';
@@ -17,6 +18,7 @@ import { OrganizerDashboardService } from './services/organizer-dashboard.servic
 @Module({
   imports: [
     TypeOrmModule.forFeature([Event, Order, Ticket, TicketTier, Category]),
+    AnalyticsModule,
     SecurityLogsModule,
     ObservabilityModule,
   ],

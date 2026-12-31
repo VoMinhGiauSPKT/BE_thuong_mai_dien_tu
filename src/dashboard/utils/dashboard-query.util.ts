@@ -160,3 +160,23 @@ export function applyEventFilters<T extends ObjectLiteral>(
   }
   return qb;
 }
+
+export function buildTrafficSourceBreakdown(
+  rows: Array<{ source: string; visits: string }>,
+): Array<{ source: string; visits: number; sharePercent: number }> {
+  const parsed = rows
+    .map((row) => ({
+      source: row.source,
+      visits: Number(row.visits ?? 0),
+    }))
+    .filter((row) => row.visits > 0)
+    .sort((a, b) => b.visits - a.visits);
+
+  const totalVisits = parsed.reduce((sum, item) => sum + item.visits, 0);
+
+  return parsed.map((item) => ({
+    source: item.source,
+    visits: item.visits,
+    sharePercent: toPercent(item.visits, totalVisits),
+  }));
+}

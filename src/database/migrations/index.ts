@@ -10,6 +10,7 @@ import { CreateVouchersTablesAndOrderColumns1798900000000 } from './179890000000
 import { CreateEventPayoutsTable1799000000000 } from './1799000000000-CreateEventPayoutsTable.js';
 import { AddPayoutProofImageAndDropNote1799100000000 } from './1799100000000-AddPayoutProofImageAndDropNote.js';
 import { AddPayoutNoteColumn1799200000000 } from './1799200000000-AddPayoutNoteColumn.js';
+import { CreateTrafficVisitsTable1799300000000 } from './1799300000000-CreateTrafficVisitsTable.js';
 
 export const DB_MIGRATIONS = [
   InitCoreSchema1798100000000,
@@ -24,4 +25,5 @@ export const DB_MIGRATIONS = [
   CreateEventPayoutsTable1799000000000,
   AddPayoutProofImageAndDropNote1799100000000,
   AddPayoutNoteColumn1799200000000,
+  CreateTrafficVisitsTable1799300000000,
 ];

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { TrafficVisit } from '../../analytics/entities/traffic-visit.entity.js';
 import { Category } from '../../categories/entities/category.entity.js';
 import { Event } from '../../events/entities/event.entity.js';
 import { EventStatus } from '../../events/enums/event-status.enum.js';
@@ -22,6 +23,7 @@ import { SecurityLog } from '../../security-logs/entities/security-log.entity.js
 import { SecurityEventType } from '../../security-logs/enums/security-event-type.enum.js';
 import {
   applyEventFilters,
+  buildTrafficSourceBreakdown,
   calcChangePercent,
   resolveDashboardDateRange,
   toPercent,
@@ -40,6 +42,8 @@ export class AdminDashboardService {
     private readonly categoryRepo: Repository<Category>,
     @InjectRepository(SecurityLog)
     private readonly securityLogRepo: Repository<SecurityLog>,
+    @InjectRepository(TrafficVisit)
+    private readonly trafficVisitRepo: Repository<TrafficVisit>,
   ) {}
 
   private buildGeoBreakdown(
@@ -245,6 +249,18 @@ export class AdminDashboardService {
       undefined,
     );
 
+    const trafficQb = this.trafficVisitRepo
+      .createQueryBuilder('visit')
+      .where('visit.createdAt >= :startDate AND visit.createdAt <= :endDate', {
+        startDate,
+        endDate,
+      });
+
+    if (categoryId !== undefined || city) {
+      trafficQb.innerJoin('visit.event', 'event');
+      applyEventFilters(trafficQb, 'event', categoryId, city);
+    }
+
     const [
       ordersAggRaw,
       prevOrdersAggRaw,
@@ -263,6 +279,7 @@ export class AdminDashboardService {
       recentAlerts,
       categoriesList,
       citiesRows,
+      trafficSourceRows,
     ] = await Promise.all([
       baseOrderQb
         .clone()
@@ -479,6 +496,13 @@ export class AdminDashboardService {
         .where("event.city IS NOT NULL AND event.city != ''")
         .orderBy('event.city', 'ASC')
         .getRawMany<{ city: string }>(),
+
+      trafficQb
+        .select('visit.source', 'source')
+        .addSelect('COUNT(visit.id)', 'visits')
+        .groupBy('visit.source')
+        .orderBy('visits', 'DESC')
+        .getRawMany<{ source: string; visits: string }>(),
     ]);
 
     const grossRevenue = Number(ordersAggRaw?.grossRevenue ?? 0);
@@ -624,6 +648,7 @@ export class AdminDashboardService {
         platformFee: Number(row.platformFee),
         netPayout: Number(row.netPayout),
       })),
+      trafficSources: buildTrafficSourceBreakdown(trafficSourceRows),
       safety,
     };
   }

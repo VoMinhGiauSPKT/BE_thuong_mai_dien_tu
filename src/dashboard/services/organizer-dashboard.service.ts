@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { TrafficVisit } from '../../analytics/entities/traffic-visit.entity.js';
 import { Event } from '../../events/entities/event.entity.js';
 import { Order } from '../../orders/entities/order.entity.js';
 import { OrderStatus } from '../../orders/enums/order-status.enum.js';
@@ -14,6 +15,7 @@ import { TicketStatus } from '../../tickets/enums/ticket-status.enum.js';
 import { DEFAULT_DASHBOARD_DAYS } from '../dashboard.constants.js';
 import { GetOrganizerDashboardQueryDto } from '../dto/get-dashboard-query.dto.js';
 import {
+  buildTrafficSourceBreakdown,
   calcChangePercent,
   resolveDashboardDateRange,
   toPercent,
@@ -30,6 +32,8 @@ export class OrganizerDashboardService {
     private readonly ticketRepo: Repository<Ticket>,
     @InjectRepository(TicketTier)
     private readonly ticketTierRepo: Repository<TicketTier>,
+    @InjectRepository(TrafficVisit)
+    private readonly trafficVisitRepo: Repository<TrafficVisit>,
   ) {}
 
   async getOverview(organizerId: number, query: GetOrganizerDashboardQueryDto) {
@@ -89,6 +93,15 @@ export class OrganizerDashboardService {
       .innerJoin('tier.event', 'event')
       .where('event.organizerId = :organizerId', { organizerId });
 
+    const trafficQb = this.trafficVisitRepo
+      .createQueryBuilder('visit')
+      .innerJoin('visit.event', 'event')
+      .where('event.organizerId = :organizerId', { organizerId })
+      .andWhere(
+        'visit.createdAt >= :startDate AND visit.createdAt <= :endDate',
+        { startDate, endDate },
+      );
+
     if (query.eventId !== undefined) {
       orderQb.andWhere('order.eventId = :eventId', { eventId: query.eventId });
       eventQb.andWhere('event.id = :eventId', { eventId: query.eventId });
@@ -96,6 +109,9 @@ export class OrganizerDashboardService {
         eventId: query.eventId,
       });
       tierQb.andWhere('tier.eventId = :eventId', { eventId: query.eventId });
+      trafficQb.andWhere('visit.eventId = :eventId', {
+        eventId: query.eventId,
+      });
     }
 
     const [
@@ -107,6 +123,7 @@ export class OrganizerDashboardService {
       tierRows,
       tierRevenueRows,
       organizerEvents,
+      trafficSourceRows,
     ] = await Promise.all([
       orderQb
         .clone()
@@ -193,6 +210,13 @@ export class OrganizerDashboardService {
         select: { id: true, title: true, status: true },
         order: { createdAt: 'DESC' },
       }),
+
+      trafficQb
+        .select('visit.source', 'source')
+        .addSelect('COUNT(visit.id)', 'visits')
+        .groupBy('visit.source')
+        .orderBy('visits', 'DESC')
+        .getRawMany<{ source: string; visits: string }>(),
     ]);
 
     const eventIds = organizerEvents.map((e) => e.id);
@@ -343,6 +367,7 @@ export class OrganizerDashboardService {
         revenue: Number(orderMap.get(ev.id)?.revenue ?? 0),
         netPayout: Number(orderMap.get(ev.id)?.netPayout ?? 0),
       })),
+      trafficSources: buildTrafficSourceBreakdown(trafficSourceRows),
     };
   }
 }
