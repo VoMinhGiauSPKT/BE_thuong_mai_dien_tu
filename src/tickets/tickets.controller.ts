@@ -17,6 +17,7 @@ import type { JwtPayload } from '../common/interfaces/jwt-payload.interface.js';
 import { CreateTicketTierDto } from './dto/create-ticket-tier.dto.js';
 import { GetMyTicketEventsQueryDto } from './dto/get-my-ticket-events-query.dto.js';
 import { UpdateSeatMapDto } from './dto/update-seat-map.dto.js';
+import { UpdateSeatMapZonesDto } from './dto/update-seat-map-zones.dto.js';
 import { UpdateTicketTierDto } from './dto/update-ticket-tier.dto.js';
 import { MyTicketsService } from './services/my-tickets.service.js';
 import { TicketTiersService } from './services/ticket-tiers.service.js';
@@ -44,6 +45,20 @@ export class OrganizerTicketsController {
     @Body() dto: UpdateSeatMapDto,
   ) {
     return this.ticketTiersService.updateSeatMap(eventId, currentUser.sub, dto);
+  }
+
+  @Roles(UserRole.ORGANIZER)
+  @Patch('events/:eventId/seat-map-zones')
+  updateSeatMapZones(
+    @Param('eventId', ParseIntPipe) eventId: number,
+    @CurrentUser() currentUser: JwtPayload,
+    @Body() dto: UpdateSeatMapZonesDto,
+  ) {
+    return this.ticketTiersService.updateSeatMapZones(
+      eventId,
+      currentUser.sub,
+      dto,
+    );
   }
 
   @Roles(UserRole.ORGANIZER)

@@ -23,6 +23,7 @@ import { VouchersModule } from './vouchers/vouchers.module.js';
 import { CheckInModule } from './check-in/check-in.module.js';
 import { ComplaintsModule } from './complaints/complaints.module.js';
 import { AnalyticsModule } from './analytics/analytics.module.js';
+import { MailModule } from './mail/mail.module.js';
 import { DB_MIGRATIONS } from './database/migrations/index.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
 import { RedisModule } from './redis/redis.module.js';
@@ -93,6 +94,7 @@ export { ObserveInstrument };
     CheckInModule,
     ComplaintsModule,
     AnalyticsModule,
+    MailModule,
     DashboardModule,
   ],
   controllers: [AppController],

@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { CategoriesModule } from '../categories/categories.module.js';
+import { MailModule } from '../mail/mail.module.js';
 import { Event } from './entities/event.entity.js';
 import {
   AdminEventsController,
@@ -12,7 +13,7 @@ import { OrganizerEventsService } from './services/organizer-events.service.js';
 import { PublicEventsService } from './services/public-events.service.js';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Event]), CategoriesModule],
+  imports: [TypeOrmModule.forFeature([Event]), CategoriesModule, MailModule],
   controllers: [
     EventsController,
     OrganizerEventsController,

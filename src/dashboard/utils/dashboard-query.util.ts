@@ -1,6 +1,9 @@
 import type { ObjectLiteral, SelectQueryBuilder } from 'typeorm';
 import { MS_PER_DAY } from '../../common/constants/platform.constants.js';
+import { toPercent } from '../../common/utils/number.util.js';
 import { MONTHLY_BUCKET_THRESHOLD_DAYS } from '../dashboard.constants.js';
+
+export { toPercent };
 
 export type BucketUnit = 'day' | 'month';
 
@@ -137,11 +140,6 @@ export function calcChangePercent(
     return current > 0 ? null : 0;
   }
   return Number((((current - previous) / previous) * 100).toFixed(1));
-}
-
-export function toPercent(numerator: number, denominator: number): number {
-  if (denominator <= 0) return 0;
-  return Number(((numerator / denominator) * 100).toFixed(2));
 }
 
 export function applyEventFilters<T extends ObjectLiteral>(

@@ -12,6 +12,7 @@ import { BCRYPT_SALT_ROUNDS } from '../common/constants/security.constants.js';
 import { UserRole } from '../common/enums/user-role.enum.js';
 import { isDuplicateEntryError } from '../common/utils/db-error.util.js';
 import { paginateQuery, toLikePattern } from '../common/utils/query.util.js';
+import { NotificationMailService } from '../mail/services/notification-mail.service.js';
 import { ApproveOrganizerDto } from './dto/approve-organizer.dto.js';
 import { CreateStaffDto } from './dto/create-staff.dto.js';
 import { GetUsersQueryDto } from './dto/get-users-query.dto.js';
@@ -27,6 +28,7 @@ export class UsersService {
   constructor(
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
+    private readonly notificationMailService: NotificationMailService,
   ) {}
 
   // API 3: CUSTOMER gửi yêu cầu nâng cấp lên ORGANIZER
@@ -95,6 +97,12 @@ export class UsersService {
 
       return manager.save(User, user);
     });
+
+    void this.notificationMailService.sendOrganizerDecisionEmail(
+      saved.id,
+      dto.approved,
+      saved.organizerRejectionReason,
+    );
 
     return {
       message: dto.approved

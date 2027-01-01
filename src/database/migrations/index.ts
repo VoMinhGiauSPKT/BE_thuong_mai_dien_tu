@@ -11,6 +11,8 @@ import { CreateEventPayoutsTable1799000000000 } from './1799000000000-CreateEven
 import { AddPayoutProofImageAndDropNote1799100000000 } from './1799100000000-AddPayoutProofImageAndDropNote.js';
 import { AddPayoutNoteColumn1799200000000 } from './1799200000000-AddPayoutNoteColumn.js';
 import { CreateTrafficVisitsTable1799300000000 } from './1799300000000-CreateTrafficVisitsTable.js';
+import { AddEventTrackingAndOrderAttribution1799400000000 } from './1799400000000-AddEventTrackingAndOrderAttribution.js';
+import { AddTicketTierMapShapeColumn1799500000000 } from './1799500000000-AddTicketTierMapShapeColumn.js';
 
 export const DB_MIGRATIONS = [
   InitCoreSchema1798100000000,
@@ -26,4 +28,6 @@ export const DB_MIGRATIONS = [
   AddPayoutProofImageAndDropNote1799100000000,
   AddPayoutNoteColumn1799200000000,
   CreateTrafficVisitsTable1799300000000,
+  AddEventTrackingAndOrderAttribution1799400000000,
+  AddTicketTierMapShapeColumn1799500000000,
 ];

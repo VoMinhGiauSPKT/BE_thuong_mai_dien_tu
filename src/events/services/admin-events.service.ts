@@ -10,6 +10,7 @@ import {
   PAYOUT_DELAY_DAYS,
 } from '../../common/constants/platform.constants.js';
 import { paginateQuery, toLikePattern } from '../../common/utils/query.util.js';
+import { NotificationMailService } from '../../mail/services/notification-mail.service.js';
 import { GetAdminEventsQueryDto } from '../dto/get-admin-events-query.dto.js';
 import { RejectEventDto } from '../dto/reject-event.dto.js';
 import { Event } from '../entities/event.entity.js';
@@ -22,12 +23,14 @@ export class AdminEventsService {
   constructor(
     @InjectRepository(Event)
     private readonly eventRepo: Repository<Event>,
+    private readonly notificationMailService: NotificationMailService,
   ) {}
 
   private async moderatePendingEvent(
     eventId: number,
     mutate: (event: Event) => void,
     message: string,
+    approved: boolean,
   ) {
     const saved = await this.eventRepo.manager.transaction(async (manager) => {
       const event = await manager.findOne(Event, {
@@ -47,6 +50,12 @@ export class AdminEventsService {
       mutate(event);
       return manager.save(Event, event);
     });
+
+    void this.notificationMailService.sendEventModerationEmail(
+      saved.id,
+      approved,
+      saved.rejectionReason,
+    );
 
     const reloaded = await createEventBaseQuery(this.eventRepo, 'admin')
       .where('event.id = :id', { id: saved.id })
@@ -147,6 +156,7 @@ export class AdminEventsService {
         event.rejectionReason = null;
       },
       'Đã phê duyệt và đăng sự kiện',
+      true,
     );
   }
 
@@ -159,6 +169,7 @@ export class AdminEventsService {
         event.approvedBy = null;
       },
       'Đã từ chối sự kiện',
+      false,
     );
   }
 }

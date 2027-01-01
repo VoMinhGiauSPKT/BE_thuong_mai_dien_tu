@@ -9,8 +9,11 @@ import {
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
+import { AnalyticsService } from '../analytics/services/analytics.service.js';
+import { resolveTrafficSource } from '../analytics/enums/traffic-source.enum.js';
 import { isDuplicateEntryError } from '../common/utils/db-error.util.js';
 import { Event } from '../events/entities/event.entity.js';
+import { OrderMailService } from '../mail/services/order-mail.service.js';
 import {
   OrderHoldService,
   type HoldReservationItem,
@@ -40,6 +43,8 @@ export class OrdersService {
     private readonly orderHoldService: OrderHoldService,
     private readonly vouchersService: VouchersService,
     private readonly fulfillment: OrderFulfillmentService,
+    private readonly analyticsService: AnalyticsService,
+    private readonly orderMailService: OrderMailService,
   ) {}
 
   async createOrder(userId: number, dto: CreateOrderDto) {
@@ -182,6 +187,8 @@ export class OrdersService {
         const { platformFee, organizerNetAmount } =
           this.fulfillment.calculateFeeBreakdown(billableAmount);
 
+        const trafficSource = resolveTrafficSource(dto.utmSource, dto.referrer);
+
         let createdOrder: Order;
         try {
           const orderEntity = manager.create(Order, {
@@ -202,6 +209,12 @@ export class OrdersService {
             paymentRef: null,
             paidAt: null,
             expiresAt: isFreeOrder ? null : expiresAt,
+            trafficSource,
+            utmSource: dto.utmSource ?? null,
+            utmMedium: dto.utmMedium ?? null,
+            utmCampaign: dto.utmCampaign ?? null,
+            referrer: dto.referrer ?? null,
+            sessionKey: dto.sessionKey ?? null,
           });
           createdOrder = await manager.save(Order, orderEntity);
         } catch (error) {
@@ -250,6 +263,16 @@ export class OrdersService {
 
     if (savedOrder.status === OrderStatus.PAID) {
       await this.orderHoldService.releaseHolds(orderCode, tierIds);
+      void this.analyticsService.recordPurchaseEvent({
+        orderId: savedOrder.id,
+        eventId: savedOrder.eventId,
+        trafficSource: savedOrder.trafficSource,
+        utmSource: savedOrder.utmSource,
+        utmMedium: savedOrder.utmMedium,
+        utmCampaign: savedOrder.utmCampaign,
+        sessionKey: savedOrder.sessionKey,
+      });
+      void this.orderMailService.sendOrderConfirmationEmail(savedOrder.id);
     }
 
     const detailQuery = this.fulfillment

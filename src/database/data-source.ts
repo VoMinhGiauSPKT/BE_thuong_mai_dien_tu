@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { DataSource } from 'typeorm';
+import { TrackingEvent } from '../analytics/entities/tracking-event.entity.js';
 import { TrafficVisit } from '../analytics/entities/traffic-visit.entity.js';
 import { Category } from '../categories/entities/category.entity.js';
 import { ComplaintTicketTier } from '../complaints/entities/complaint-ticket-tier.entity.js';
@@ -40,6 +41,7 @@ const AppDataSource = new DataSource({
     VoucherCode,
     EventPayout,
     TrafficVisit,
+    TrackingEvent,
   ],
   migrations: DB_MIGRATIONS,
   ssl:

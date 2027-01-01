@@ -3,3 +3,7 @@ export const MAX_TICKET_TIER_PRICE = 9_999_999_999_999;
 export const MAX_TICKET_TIER_QUANTITY = 1_000_000;
 export const MAX_TIERS_PER_EVENT = 50;
 export const DEFAULT_MY_TICKET_EVENTS_PER_PAGE = 9;
+export const SEAT_MAP_MIN_POINTS = 3;
+export const SEAT_MAP_MAX_POINTS = 40;
+export const SEAT_MAP_MAX_GROUP_SHAPES = 12;
+export const HEX_COLOR_REGEX = /^#[0-9A-Fa-f]{6}$/;

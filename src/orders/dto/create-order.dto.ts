@@ -13,6 +13,7 @@ import {
 } from 'class-validator';
 import {
   parseOptionalNumber,
+  trimToUndefined,
   trimUpperToUndefined,
 } from '../../common/utils/transform.util.js';
 import { MAX_ORDER_ITEMS, MAX_TICKETS_PER_ITEM } from '../orders.constants.js';
@@ -58,4 +59,34 @@ export class CreateOrderDto {
   @IsInt({ message: 'voucherId phải là số nguyên' })
   @Min(1, { message: 'voucherId không hợp lệ' })
   voucherId?: number;
+
+  @IsOptional()
+  @Transform(trimToUndefined)
+  @IsString()
+  @MaxLength(100)
+  utmSource?: string;
+
+  @IsOptional()
+  @Transform(trimToUndefined)
+  @IsString()
+  @MaxLength(100)
+  utmMedium?: string;
+
+  @IsOptional()
+  @Transform(trimToUndefined)
+  @IsString()
+  @MaxLength(150)
+  utmCampaign?: string;
+
+  @IsOptional()
+  @Transform(trimToUndefined)
+  @IsString()
+  @MaxLength(500)
+  referrer?: string;
+
+  @IsOptional()
+  @Transform(trimToUndefined)
+  @IsString()
+  @MaxLength(80)
+  sessionKey?: string;
 }

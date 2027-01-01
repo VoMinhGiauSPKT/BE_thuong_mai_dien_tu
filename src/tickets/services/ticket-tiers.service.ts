@@ -13,8 +13,10 @@ import { EventStatus } from '../../events/enums/event-status.enum.js';
 import { OrderHoldService } from '../../redis/order-hold.service.js';
 import { CreateTicketTierDto } from '../dto/create-ticket-tier.dto.js';
 import { UpdateSeatMapDto } from '../dto/update-seat-map.dto.js';
+import { UpdateSeatMapZonesDto } from '../dto/update-seat-map-zones.dto.js';
 import { UpdateTicketTierDto } from '../dto/update-ticket-tier.dto.js';
 import { TicketTier } from '../entities/ticket-tier.entity.js';
+import { normalizeSeatMapShape } from '../utils/seat-map-shape.util.js';
 import { MAX_TIERS_PER_EVENT } from '../tickets.constants.js';
 import { serializeTicketTier } from '../tickets.serializer.js';
 
@@ -175,6 +177,9 @@ export class TicketTiersService {
       }
 
       event.seatMapUrl = nextSeatMapUrl;
+      if (nextSeatMapUrl === null) {
+        await manager.update(TicketTier, { eventId }, { mapShape: null });
+      }
       const requiresReapproval = await this.applyEventReapproval(
         manager,
         event,
@@ -193,6 +198,77 @@ export class TicketTiersService {
           : baseMessage,
         seatMapUrl: saved.seatMapUrl,
         eventStatus: saved.status,
+      };
+    });
+  }
+
+  async updateSeatMapZones(
+    eventId: number,
+    organizerId: number,
+    dto: UpdateSeatMapZonesDto,
+  ) {
+    return this.eventRepo.manager.transaction(async (manager) => {
+      const event = await this.getOwnedEventForUpdate(
+        manager,
+        eventId,
+        organizerId,
+      );
+      this.assertEditableEvent(event);
+
+      const seenIds = new Set<number>();
+      for (const zone of dto.zones) {
+        if (seenIds.has(zone.ticketTierId)) {
+          throw new BadRequestException(
+            'Danh sách vùng sơ đồ có ticketTierId bị trùng',
+          );
+        }
+        seenIds.add(zone.ticketTierId);
+      }
+
+      const hasAnyShape = dto.zones.some((z) => z.mapShape !== null);
+      if (hasAnyShape && !event.seatMapUrl) {
+        throw new BadRequestException(
+          'Vui lòng tải lên ảnh sơ đồ vùng trước khi gắn vùng tương tác',
+        );
+      }
+
+      const tiers = await manager.find(TicketTier, {
+        where: { eventId },
+        order: { id: 'ASC' },
+      });
+      const tierMap = new Map(tiers.map((tier) => [tier.id, tier]));
+
+      for (const zone of dto.zones) {
+        if (!tierMap.has(zone.ticketTierId)) {
+          throw new BadRequestException(
+            `Vùng vé #${zone.ticketTierId} không thuộc sự kiện này`,
+          );
+        }
+      }
+
+      const tiersToSave: TicketTier[] = [];
+      for (const zone of dto.zones) {
+        const tier = tierMap.get(zone.ticketTierId);
+        if (!tier) continue;
+        tier.mapShape = normalizeSeatMapShape(zone.mapShape);
+        tiersToSave.push(tier);
+      }
+
+      if (tiersToSave.length > 0) {
+        await manager.save(TicketTier, tiersToSave);
+      }
+
+      const requiresReapproval =
+        tiersToSave.length > 0
+          ? await this.applyEventReapproval(manager, event)
+          : false;
+
+      return {
+        message: requiresReapproval
+          ? 'Đã lưu vùng sơ đồ tương tác và gửi chờ Admin duyệt lại'
+          : 'Đã lưu vùng sơ đồ tương tác',
+        eventStatus: event.status,
+        ticketTiers: tiers.map((tier) => serializeTicketTier(tier)),
       };
     });
   }

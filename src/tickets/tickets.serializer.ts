@@ -16,6 +16,7 @@ export function serializeTicketTier(tier: TicketTier, heldQuantity = 0) {
       0,
       tier.totalQuantity - tier.soldQuantity - heldQuantity,
     ),
+    mapShape: tier.mapShape ?? null,
     createdAt: tier.createdAt,
     updatedAt: tier.updatedAt,
   };

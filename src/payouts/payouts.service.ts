@@ -16,6 +16,7 @@ import { EventComplaint } from '../complaints/entities/event-complaint.entity.js
 import { ComplaintStatus } from '../complaints/enums/complaint-status.enum.js';
 import { Event } from '../events/entities/event.entity.js';
 import { EventStatus } from '../events/enums/event-status.enum.js';
+import { NotificationMailService } from '../mail/services/notification-mail.service.js';
 import { Order } from '../orders/entities/order.entity.js';
 import { OrderStatus } from '../orders/enums/order-status.enum.js';
 import { GetAdminPayoutsQueryDto } from './dto/get-admin-payouts-query.dto.js';
@@ -40,6 +41,7 @@ export class PayoutsService {
     private readonly payoutRepo: Repository<EventPayout>,
     @InjectRepository(EventComplaint)
     private readonly complaintRepo: Repository<EventComplaint>,
+    private readonly notificationMailService: NotificationMailService,
   ) {}
 
   private computeDueInfo(endTime: Date, nowMs: number) {
@@ -397,6 +399,10 @@ export class PayoutsService {
         },
       };
     });
+
+    void this.notificationMailService.sendPayoutCompletedEmail(
+      result.payout.id,
+    );
 
     return {
       message: 'Đã ghi nhận giải ngân thành công',

@@ -12,6 +12,7 @@ import {
 } from 'typeorm';
 import { decimalTransformer } from '../../common/utils/typeorm-transformer.util.js';
 import { Event } from '../../events/entities/event.entity.js';
+import type { SeatMapShape } from '../interfaces/seat-map-shape.interface.js';
 
 @Unique(['eventId', 'name'])
 @Entity('ticket_tiers')
@@ -46,6 +47,9 @@ export class TicketTier {
 
   @Column({ name: 'sold_quantity', type: 'int', default: 0 })
   soldQuantity: number;
+
+  @Column({ name: 'map_shape', type: 'json', nullable: true })
+  mapShape: SeatMapShape | null;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

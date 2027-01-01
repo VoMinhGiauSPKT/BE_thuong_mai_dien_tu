@@ -8,6 +8,8 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { AnalyticsService } from '../../analytics/services/analytics.service.js';
+import { OrderMailService } from '../../mail/services/order-mail.service.js';
 import {
   SecurityEventType,
   SecurityLogSeverity,
@@ -33,6 +35,8 @@ export class OrderPaymentService {
     private readonly orderHoldService: OrderHoldService,
     private readonly securityLogService: SecurityLogService,
     private readonly fulfillment: OrderFulfillmentService,
+    private readonly analyticsService: AnalyticsService,
+    private readonly orderMailService: OrderMailService,
   ) {}
 
   async getPaymentInfo(orderCode: string, userId: number) {
@@ -193,17 +197,34 @@ export class OrderPaymentService {
 
         return {
           response: { success: true },
+          orderId: fulfilled.order.id,
+          eventId: fulfilled.order.eventId,
+          trafficSource: fulfilled.order.trafficSource,
+          utmSource: fulfilled.order.utmSource,
+          utmMedium: fulfilled.order.utmMedium,
+          utmCampaign: fulfilled.order.utmCampaign,
+          sessionKey: fulfilled.order.sessionKey,
           orderCode: fulfilled.order.orderCode,
           tierIds: fulfilled.tierIds,
         };
       },
     );
 
-    if (result.orderCode && result.tierIds) {
+    if (result.orderCode && result.tierIds && result.orderId) {
       await this.orderHoldService.releaseHolds(
         result.orderCode,
         result.tierIds,
       );
+      void this.analyticsService.recordPurchaseEvent({
+        orderId: result.orderId,
+        eventId: result.eventId,
+        trafficSource: result.trafficSource,
+        utmSource: result.utmSource,
+        utmMedium: result.utmMedium,
+        utmCampaign: result.utmCampaign,
+        sessionKey: result.sessionKey,
+      });
+      void this.orderMailService.sendOrderConfirmationEmail(result.orderId);
     }
 
     return result.response;
