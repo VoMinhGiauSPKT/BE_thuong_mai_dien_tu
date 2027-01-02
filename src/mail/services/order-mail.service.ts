@@ -2,7 +2,6 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Mailer } from '@nestjs/mail';
 import { InjectRepository } from '@nestjs/typeorm';
-import QRCode from 'qrcode';
 import { Repository } from 'typeorm';
 import { resolveEventSupportHotline } from '../../common/utils/hotline.util.js';
 import { Order } from '../../orders/entities/order.entity.js';
@@ -13,10 +12,7 @@ import {
   isMockEmailAddress,
   resolveMailProvider,
 } from '../utils/mail.util.js';
-import {
-  OrderConfirmationMail,
-  type OrderConfirmationTicketItem,
-} from '../templates/order-confirmation.mail.js';
+import { OrderConfirmationMail } from '../templates/order-confirmation.mail.js';
 
 export { resolveMailProvider };
 
@@ -63,19 +59,15 @@ export class OrderMailService {
       }
 
       const frontendUrl = getFrontendBaseUrl(this.configService);
-      const ticketItems: OrderConfirmationTicketItem[] = await Promise.all(
-        (order.tickets ?? []).map(async (ticket) => ({
-          id: ticket.id,
-          ticketCode: ticket.ticketCode,
-          tierName: ticket.ticketTier?.name ?? 'Vé tham dự',
-          qrCid: `qr-${ticket.id}@dgt-events`,
-          qrPngBuffer: await QRCode.toBuffer(ticket.ticketCode, {
-            type: 'png',
-            width: 220,
-            margin: 1,
-          }),
-        })),
-      );
+      const items = (order.items ?? []).map((item) => ({
+        tierName: item.tierName,
+        quantity: item.quantity,
+        unitPrice: Number(item.unitPrice),
+        subtotal: Number(item.subtotal),
+      }));
+      const totalTickets =
+        order.tickets?.length ||
+        items.reduce((sum, item) => sum + item.quantity, 0);
 
       const subtotalAmount =
         Number(order.subtotalAmount) > 0
@@ -98,19 +90,14 @@ export class OrderMailService {
           address: order.event.address,
           city: order.event.city,
           supportHotline: resolveEventSupportHotline(order.event),
+          totalTickets,
           subtotalAmount,
           discountAmount,
           totalAmount: Number(order.totalAmount),
           voucherCode: order.voucherCode,
           paymentMethod: order.paymentMethod,
           ticketPageUrl: `${frontendUrl}/profile/tickets/${order.eventId}`,
-          items: (order.items ?? []).map((item) => ({
-            tierName: item.tierName,
-            quantity: item.quantity,
-            unitPrice: Number(item.unitPrice),
-            subtotal: Number(item.subtotal),
-          })),
-          tickets: ticketItems,
+          items,
         },
       });
 

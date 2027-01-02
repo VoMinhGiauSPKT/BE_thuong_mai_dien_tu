@@ -5,15 +5,8 @@ import {
   type MailContent,
   type SafeHtml,
 } from '@nestjs/mail';
-import { formatVnd, renderEmailShell } from '../utils/mail.util.js';
-
-export interface OrderConfirmationTicketItem {
-  id: number;
-  ticketCode: string;
-  tierName: string;
-  qrCid: string;
-  qrPngBuffer: Buffer;
-}
+import { MAIL_BRAND_PRIMARY } from '../mail.constants.js';
+import { formatNumberVnd, renderEmailShell } from '../utils/mail.util.js';
 
 export interface OrderConfirmationOrderItem {
   tierName: string;
@@ -32,6 +25,7 @@ export interface OrderConfirmationMailData {
   address: string;
   city: string;
   supportHotline: string | null;
+  totalTickets: number;
   subtotalAmount: number;
   discountAmount: number;
   totalAmount: number;
@@ -39,7 +33,6 @@ export interface OrderConfirmationMailData {
   paymentMethod: string;
   ticketPageUrl: string;
   items: OrderConfirmationOrderItem[];
-  tickets: OrderConfirmationTicketItem[];
 }
 
 @Injectable()
@@ -48,35 +41,22 @@ export class OrderConfirmationMail
 {
   render(data: OrderConfirmationMailData): MailContent {
     const itemRows: SafeHtml[] = data.items.map(
-      (item) => html`
+      (item, index) => html`
         <tr>
-          <td style="padding:8px 0;border-bottom:1px solid #e2e8f0;color:#0f172a;font-size:14px;">
-            ${item.tierName} &times; ${item.quantity}
+          <td style="padding:8px;border:1px solid #e2e8f0;font-size:13px;color:#0f172a;vertical-align:top;word-break:break-word;overflow-wrap:anywhere;">
+            <span style="font-weight:600;">${index + 1}. ${item.tierName}</span>
+            <br />
+            <span style="font-size:11px;color:#64748b;">
+              Đơn giá: ${formatNumberVnd(item.unitPrice)} đ
+            </span>
           </td>
-          <td style="padding:8px 0;border-bottom:1px solid #e2e8f0;color:#0f172a;font-size:14px;text-align:right;white-space:nowrap;">
-            ${formatVnd(item.subtotal)}
+          <td style="padding:8px 4px;border:1px solid #e2e8f0;text-align:center;font-size:13px;color:#334155;vertical-align:top;white-space:nowrap;">
+            ${item.quantity}
+          </td>
+          <td style="padding:8px;border:1px solid #e2e8f0;text-align:right;font-size:13px;color:#0f172a;font-weight:600;vertical-align:top;white-space:nowrap;">
+            ${formatNumberVnd(item.subtotal)}
           </td>
         </tr>
-      `,
-    );
-
-    const ticketCards: SafeHtml[] = data.tickets.map(
-      (ticket) => html`
-        <div style="margin-top:12px;padding:14px;border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc;text-align:center;">
-          <p style="margin:0 0 4px 0;font-size:13px;font-weight:600;color:#334155;">
-            ${ticket.tierName}
-          </p>
-          <img
-            src="cid:${ticket.qrCid}"
-            alt="QR ${ticket.ticketCode}"
-            width="160"
-            height="160"
-            style="display:block;margin:8px auto;border:4px solid #ffffff;border-radius:8px;"
-          />
-          <p style="margin:6px 0 0 0;font-family:monospace;font-size:14px;font-weight:700;letter-spacing:1px;color:#0f172a;">
-            ${ticket.ticketCode}
-          </p>
-        </div>
       `,
     );
 
@@ -84,101 +64,129 @@ export class OrderConfirmationMail
       data.discountAmount > 0
         ? html`
             <tr>
-              <td style="padding:6px 0;color:#059669;font-size:14px;">
-                Giảm giá ${data.voucherCode ? `(${data.voucherCode})` : ''}
+              <td colspan="2" style="padding:7px 8px;border:1px solid #e2e8f0;text-align:right;font-size:12px;color:#059669;word-break:break-word;">
+                GIẢM GIÁ ${data.voucherCode ? `(${data.voucherCode})` : ''}
               </td>
-              <td style="padding:6px 0;color:#059669;font-size:14px;text-align:right;white-space:nowrap;">
-                -${formatVnd(data.discountAmount)}
+              <td style="padding:7px 8px;border:1px solid #e2e8f0;text-align:right;font-size:12px;color:#059669;font-weight:600;white-space:nowrap;">
+                -${formatNumberVnd(data.discountAmount)}
               </td>
             </tr>
           `
         : '';
 
-    const hotlineLine = data.supportHotline
+    const hotlineRow = data.supportHotline
       ? html`
-          <p style="margin:4px 0 0 0;font-size:13px;color:#475569;">
-            <strong>Hotline BTC:</strong> ${data.supportHotline}
-          </p>
+          <tr>
+            <td style="padding:3px 6px 3px 0;width:88px;font-size:11px;font-weight:700;color:#64748b;vertical-align:top;white-space:nowrap;">
+              HOTLINE
+            </td>
+            <td style="padding:3px 0;font-size:13px;color:#0f172a;word-break:break-word;">
+              : ${data.supportHotline}
+            </td>
+          </tr>
         `
       : '';
 
     const body = html`
-      <p style="margin:0 0 12px 0;font-size:14px;line-height:1.6;">
-        Xin chào <strong>${data.customerName}</strong>, đơn hàng
-        <strong>${data.orderCode}</strong> của bạn đã được thanh toán hoàn tất.
-      </p>
-
-      <div style="padding:14px 16px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;">
-        <h2 style="margin:0 0 8px 0;font-size:16px;color:#0f172a;">
-          ${data.eventTitle}
-        </h2>
-        <p style="margin:4px 0;font-size:13px;color:#475569;">
-          <strong>Thời gian:</strong> ${data.startTimeText} – ${data.endTimeText}
-        </p>
-        <p style="margin:4px 0;font-size:13px;color:#475569;">
-          <strong>Địa điểm:</strong> ${data.venueName}, ${data.address}, ${data.city}
-        </p>
-        ${hotlineLine}
-      </div>
-
-      <h3 style="margin:20px 0 8px 0;font-size:15px;color:#0f172a;">
-        Chi tiết đơn hàng
-      </h3>
-      <table style="width:100%;border-collapse:collapse;">
+      <table role="presentation" style="width:100%;border-collapse:collapse;table-layout:fixed;margin-bottom:14px;">
         <tbody>
-          ${itemRows}
           <tr>
-            <td style="padding:6px 0;color:#475569;font-size:14px;">Tạm tính</td>
-            <td style="padding:6px 0;color:#475569;font-size:14px;text-align:right;white-space:nowrap;">
-              ${formatVnd(data.subtotalAmount)}
+            <td style="padding:3px 6px 3px 0;width:88px;font-size:11px;font-weight:700;color:#64748b;vertical-align:top;white-space:nowrap;">
+              SỰ KIỆN
+            </td>
+            <td style="padding:3px 0;font-size:13px;font-weight:700;color:#0f172a;word-break:break-word;overflow-wrap:anywhere;">
+              : ${data.eventTitle}
             </td>
           </tr>
-          ${discountRow}
           <tr>
-            <td style="padding:10px 0 0 0;font-size:15px;font-weight:700;color:#0f172a;">
-              Tổng thanh toán (${data.paymentMethod})
+            <td style="padding:3px 6px 3px 0;width:88px;font-size:11px;font-weight:700;color:#64748b;vertical-align:top;white-space:nowrap;">
+              KHÁCH HÀNG
             </td>
-            <td style="padding:10px 0 0 0;font-size:16px;font-weight:700;color:#0068ff;text-align:right;white-space:nowrap;">
-              ${formatVnd(data.totalAmount)}
+            <td style="padding:3px 0;font-size:13px;color:#0f172a;word-break:break-word;overflow-wrap:anywhere;">
+              : ${data.customerName}
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:3px 6px 3px 0;width:88px;font-size:11px;font-weight:700;color:#64748b;vertical-align:top;white-space:nowrap;">
+              THỜI GIAN
+            </td>
+            <td style="padding:3px 0;font-size:13px;color:#0f172a;word-break:break-word;">
+              : ${data.startTimeText} – ${data.endTimeText}
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:3px 6px 3px 0;width:88px;font-size:11px;font-weight:700;color:#64748b;vertical-align:top;white-space:nowrap;">
+              ĐỊA ĐIỂM
+            </td>
+            <td style="padding:3px 0;font-size:13px;color:#0f172a;word-break:break-word;overflow-wrap:anywhere;">
+              : ${data.venueName}, ${data.address}, ${data.city}
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:3px 6px 3px 0;width:88px;font-size:11px;font-weight:700;color:#64748b;vertical-align:top;white-space:nowrap;">
+              SỐ VÉ
+            </td>
+            <td style="padding:3px 0;font-size:13px;color:#0f172a;">
+              : ${data.totalTickets}
+            </td>
+          </tr>
+          ${hotlineRow}
+        </tbody>
+      </table>
+
+      <table style="width:100%;border-collapse:collapse;table-layout:fixed;">
+        <thead>
+          <tr style="background:${MAIL_BRAND_PRIMARY};color:#ffffff;">
+            <th style="padding:8px;border:1px solid ${MAIL_BRAND_PRIMARY};font-size:11px;font-weight:700;text-align:left;">
+              HẠNG VÉ
+            </th>
+            <th style="padding:8px 4px;border:1px solid ${MAIL_BRAND_PRIMARY};width:40px;font-size:11px;font-weight:700;text-align:center;">
+              SL
+            </th>
+            <th style="padding:8px;border:1px solid ${MAIL_BRAND_PRIMARY};width:96px;font-size:11px;font-weight:700;text-align:right;white-space:nowrap;">
+              TIỀN (VNĐ)
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          ${itemRows}
+          ${discountRow}
+          <tr style="background:${MAIL_BRAND_PRIMARY};color:#ffffff;">
+            <td colspan="2" style="padding:9px 8px;border:1px solid ${MAIL_BRAND_PRIMARY};font-size:12px;font-weight:700;">
+              TỔNG TIỀN (VNĐ)
+            </td>
+            <td style="padding:9px 8px;border:1px solid ${MAIL_BRAND_PRIMARY};font-size:13px;font-weight:800;text-align:right;white-space:nowrap;">
+              ${formatNumberVnd(data.totalAmount)}
             </td>
           </tr>
         </tbody>
       </table>
 
-      <h3 style="margin:22px 0 4px 0;font-size:15px;color:#0f172a;">
-        Vé điện tử &amp; Mã QR check-in (${data.tickets.length} vé)
-      </h3>
-      <p style="margin:0 0 6px 0;font-size:12px;color:#64748b;">
-        Xuất trình mã QR bên dưới tại cổng check-in của sự kiện.
-      </p>
-      ${ticketCards}
-
-      <div style="margin-top:22px;text-align:center;">
+      <div style="margin-top:14px;font-size:13px;line-height:1.5;color:#334155;">
+        <p style="margin:0 0 10px 0;">
+          Vui lòng truy cập mục <strong>Vé của tôi</strong> trên website để xem
+          mã QR check-in khi tham dự sự kiện.
+        </p>
         <a
           href="${data.ticketPageUrl}"
-          style="display:inline-block;padding:11px 22px;background:#0068ff;color:#ffffff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:600;"
+          style="display:inline-block;padding:9px 18px;background:${MAIL_BRAND_PRIMARY};color:#ffffff;text-decoration:none;border-radius:0;font-size:13px;font-weight:600;"
         >
-          Xem vé của tôi trên web
+          Xem vé của tôi
         </a>
       </div>
     `;
 
     return {
-      subject: `[DGT Events] Xác nhận vé ${data.orderCode} - ${data.eventTitle}`,
+      subject: `[DGT Events] Xác nhận đặt vé - Mã đơn hàng ${data.orderCode}`,
       html: renderEmailShell({
-        accentColor: '#0068ff',
-        eyebrow: 'DGT Events · Xác nhận đặt vé',
-        heading: 'Đặt vé thành công!',
+        accentColor: MAIL_BRAND_PRIMARY,
+        eyebrow: 'XÁC NHẬN ĐẶT VÉ THÀNH CÔNG',
+        heading: `MÃ ĐƠN HÀNG: ${data.orderCode}`,
+        subtitle: `${data.venueName} (${data.city})`,
         body,
         footerNote:
-          'Email được gửi tự động từ hệ thống DGT Events. Vui lòng không chia sẻ mã QR công khai.',
+          'Cảm ơn Quý khách đã đặt vé tại DGT Events. Chúc Quý khách có một trải nghiệm sự kiện thật vui vẻ!',
       }),
-      attachments: data.tickets.map((ticket) => ({
-        filename: `${ticket.ticketCode}.png`,
-        content: ticket.qrPngBuffer,
-        contentType: 'image/png',
-        cid: ticket.qrCid,
-      })),
     };
   }
 }

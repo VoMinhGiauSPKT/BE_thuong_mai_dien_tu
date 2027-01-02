@@ -59,7 +59,7 @@ describe('OrderMailService', () => {
     expect(mailer.send).not.toHaveBeenCalled();
   });
 
-  it('sends confirmation email with QR buffers for PAID order', async () => {
+  it('sends compact receipt email without QR buffers for PAID order and attaches DGT logo on render', async () => {
     const orderRepo = {
       findOne: vi.fn().mockResolvedValue({
         id: 3,
@@ -86,21 +86,20 @@ describe('OrderMailService', () => {
         items: [
           {
             tierName: 'VIP',
-            quantity: 1,
-            unitPrice: 500000,
+            quantity: 2,
+            unitPrice: 250000,
             subtotal: 500000,
           },
         ],
         tickets: [
-          {
-            id: 91,
-            ticketCode: 'TCK-AABBCCDDEEFF',
-            ticketTier: { name: 'VIP' },
-          },
+          { id: 91, ticketCode: 'TCK-AABBCCDDEEFF' },
+          { id: 92, ticketCode: 'TCK-112233445566' },
         ],
       }),
     };
-    const mailer = { send: vi.fn().mockResolvedValue({ accepted: ['realuser@gmail.com'] }) };
+    const mailer = {
+      send: vi.fn().mockResolvedValue({ accepted: ['realuser@gmail.com'] }),
+    };
     const service = new OrderMailService(
       orderRepo as unknown as Repository<Order>,
       mailer as unknown as Mailer,
@@ -122,14 +121,47 @@ describe('OrderMailService', () => {
           orderCode: 'ORD-20270101-CCCCCC',
           discountAmount: 50000,
           supportHotline: '1900 9999',
-          tickets: [
+          totalTickets: 2,
+          items: [
             expect.objectContaining({
-              ticketCode: 'TCK-AABBCCDDEEFF',
-              qrPngBuffer: expect.any(Buffer),
+              tierName: 'VIP',
+              quantity: 2,
+              unitPrice: 250000,
+              subtotal: 500000,
             }),
           ],
         }),
       }),
+    );
+
+    const rendered = new OrderConfirmationMail().render({
+      customerName: 'Nguyen Van A',
+      orderCode: 'ORD-20270101-CCCCCC',
+      eventTitle: 'Concert 2027',
+      startTimeText: '01/02/2027 19:00',
+      endTimeText: '01/02/2027 22:00',
+      venueName: 'Sala',
+      address: '10 Mai Chi Tho',
+      city: 'TP. Hồ Chí Minh',
+      supportHotline: '1900 9999',
+      totalTickets: 2,
+      subtotalAmount: 500000,
+      discountAmount: 50000,
+      totalAmount: 450000,
+      voucherCode: 'SALE10',
+      paymentMethod: 'VIETQR',
+      ticketPageUrl: 'https://events.example.vn/profile/tickets/10',
+      items: [
+        { tierName: 'VIP', quantity: 2, unitPrice: 250000, subtotal: 500000 },
+      ],
+    });
+    expect(rendered.attachments).toBeUndefined();
+    const htmlStr = String(rendered.html);
+    expect(htmlStr).not.toContain('cid:');
+    expect(htmlStr).not.toContain('VIETQR');
+    expect(htmlStr).toContain('#0088FF');
+    expect(htmlStr).toContain(
+      'https://res.cloudinary.com/dnksmc937/image/upload/v1798861969/dgt-events/email/dgt-logo.png',
     );
   });
 
