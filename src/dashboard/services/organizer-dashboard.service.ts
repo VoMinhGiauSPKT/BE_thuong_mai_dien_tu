@@ -6,6 +6,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { TrafficVisit } from '../../analytics/entities/traffic-visit.entity.js';
+import { BannerBooking } from '../../banners/entities/banner-booking.entity.js';
 import { Event } from '../../events/entities/event.entity.js';
 import { Order } from '../../orders/entities/order.entity.js';
 import { OrderStatus } from '../../orders/enums/order-status.enum.js';
@@ -34,6 +35,8 @@ export class OrganizerDashboardService {
     private readonly ticketTierRepo: Repository<TicketTier>,
     @InjectRepository(TrafficVisit)
     private readonly trafficVisitRepo: Repository<TrafficVisit>,
+    @InjectRepository(BannerBooking)
+    private readonly bannerBookingRepo: Repository<BannerBooking>,
   ) {}
 
   async getOverview(organizerId: number, query: GetOrganizerDashboardQueryDto) {
@@ -279,9 +282,64 @@ export class OrganizerDashboardService {
       tierRevenueRows.map((r) => [r.tierName, Number(r.actualRevenue ?? 0)]),
     );
 
+    const bannerDateFormatExpr =
+      bucketUnit === 'month'
+        ? `DATE_FORMAT(banner.paidAt, '%Y-%m')`
+        : `DATE_FORMAT(banner.paidAt, '%Y-%m-%d')`;
+
+    const bannerQb = this.bannerBookingRepo
+      .createQueryBuilder('banner')
+      .where('banner.organizerId = :organizerId', { organizerId })
+      .andWhere('banner.paidAt IS NOT NULL');
+
+    if (query.eventId !== undefined) {
+      bannerQb.andWhere('banner.eventId = :eventId', { eventId: query.eventId });
+    }
+
+    const [bannerAggRaw, prevBannerAggRaw, bannerExpenseRows] =
+      await Promise.all([
+        bannerQb
+          .clone()
+          .andWhere(
+            'banner.paidAt >= :startDate AND banner.paidAt <= :endDate',
+            { startDate, endDate },
+          )
+          .select('COALESCE(SUM(banner.amount), 0)', 'bannerExpense')
+          .getRawOne<{ bannerExpense: string }>(),
+
+        bannerQb
+          .clone()
+          .andWhere(
+            'banner.paidAt >= :prevStartDate AND banner.paidAt <= :prevEndDate',
+            { prevStartDate, prevEndDate },
+          )
+          .select('COALESCE(SUM(banner.amount), 0)', 'bannerExpense')
+          .getRawOne<{ bannerExpense: string }>(),
+
+        bannerQb
+          .clone()
+          .andWhere(
+            'banner.paidAt >= :startDate AND banner.paidAt <= :endDate',
+            { startDate, endDate },
+          )
+          .select([
+            `${bannerDateFormatExpr} AS date`,
+            'COALESCE(SUM(banner.amount), 0) AS bannerExpense',
+          ])
+          .groupBy(bannerDateFormatExpr)
+          .getRawMany<{ date: string; bannerExpense: string }>(),
+      ]);
+
+    const bannerExpense = Number(bannerAggRaw?.bannerExpense ?? 0);
+    const prevBannerExpense = Number(prevBannerAggRaw?.bannerExpense ?? 0);
+    const bannerExpenseMap = new Map(
+      bannerExpenseRows.map((row) => [row.date, Number(row.bannerExpense ?? 0)]),
+    );
+
     const netRevenue = Number(ordersAggRaw?.netRevenue ?? 0);
     const platformFee = Number(ordersAggRaw?.platformFee ?? 0);
     const netPayout = Number(ordersAggRaw?.netPayout ?? 0);
+    const netProfit = netPayout - bannerExpense;
     const totalOrdersCreated = Number(ordersAggRaw?.totalOrdersCreated ?? 0);
     const paidOrdersCount = Number(ordersAggRaw?.paidOrdersCount ?? 0);
     const totalViews = Number(viewsRaw?.totalViews ?? 0);
@@ -295,12 +353,14 @@ export class OrganizerDashboardService {
       return {
         date,
         revenue: Number(row?.revenue ?? 0),
+        bannerExpense: bannerExpenseMap.get(date) ?? 0,
         ticketsSold: Number(row?.ticketsSold ?? 0),
       };
     });
 
     const prevNetRevenue = Number(prevOrdersAggRaw?.netRevenue ?? 0);
     const prevNetPayout = Number(prevOrdersAggRaw?.netPayout ?? 0);
+    const prevNetProfit = prevNetPayout - prevBannerExpense;
 
     return {
       days: range.spanDays,
@@ -315,6 +375,8 @@ export class OrganizerDashboardService {
         netRevenue,
         platformFee,
         netPayout,
+        bannerExpense,
+        netProfit,
         aov:
           paidOrdersCount > 0
             ? Number((netRevenue / paidOrdersCount).toFixed(2))
@@ -328,6 +390,13 @@ export class OrganizerDashboardService {
         netRevenueChangePercent: calcChangePercent(netRevenue, prevNetRevenue),
         prevNetPayout,
         netPayoutChangePercent: calcChangePercent(netPayout, prevNetPayout),
+        prevBannerExpense,
+        bannerExpenseChangePercent: calcChangePercent(
+          bannerExpense,
+          prevBannerExpense,
+        ),
+        prevNetProfit,
+        netProfitChangePercent: calcChangePercent(netProfit, prevNetProfit),
       },
       funnel: {
         totalViews,

@@ -8,6 +8,7 @@ import {
   SmtpTransport,
 } from '@nestjs/mail';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { BannerBooking } from '../banners/entities/banner-booking.entity.js';
 import { Event } from '../events/entities/event.entity.js';
 import { Order } from '../orders/entities/order.entity.js';
 import { EventPayout } from '../payouts/entities/event-payout.entity.js';
@@ -19,6 +20,7 @@ import {
 import { resolveMailProvider } from './utils/mail.util.js';
 import { NotificationMailService } from './services/notification-mail.service.js';
 import { OrderMailService } from './services/order-mail.service.js';
+import { BannerDecisionMail } from './templates/banner-decision.mail.js';
 import { EventModerationMail } from './templates/event-moderation.mail.js';
 import { OrderConfirmationMail } from './templates/order-confirmation.mail.js';
 import { OrganizerDecisionMail } from './templates/organizer-decision.mail.js';
@@ -27,7 +29,7 @@ import { AppsScriptWebhookTransport } from './transports/apps-script-webhook.tra
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Order, User, Event, EventPayout]),
+    TypeOrmModule.forFeature([Order, User, Event, EventPayout, BannerBooking]),
     NestMailModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => {
@@ -79,6 +81,7 @@ import { AppsScriptWebhookTransport } from './transports/apps-script-webhook.tra
     OrganizerDecisionMail,
     EventModerationMail,
     PayoutCompletedMail,
+    BannerDecisionMail,
     OrderMailService,
     NotificationMailService,
   ],

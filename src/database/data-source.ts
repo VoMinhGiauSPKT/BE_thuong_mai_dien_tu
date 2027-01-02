@@ -2,6 +2,8 @@ import 'dotenv/config';
 import { DataSource } from 'typeorm';
 import { TrackingEvent } from '../analytics/entities/tracking-event.entity.js';
 import { TrafficVisit } from '../analytics/entities/traffic-visit.entity.js';
+import { BannerBooking } from '../banners/entities/banner-booking.entity.js';
+import { BannerSlot } from '../banners/entities/banner-slot.entity.js';
 import { Category } from '../categories/entities/category.entity.js';
 import { ComplaintTicketTier } from '../complaints/entities/complaint-ticket-tier.entity.js';
 import { EventComplaint } from '../complaints/entities/event-complaint.entity.js';
@@ -42,6 +44,8 @@ const AppDataSource = new DataSource({
     EventPayout,
     TrafficVisit,
     TrackingEvent,
+    BannerSlot,
+    BannerBooking,
   ],
   migrations: DB_MIGRATIONS,
   ssl:

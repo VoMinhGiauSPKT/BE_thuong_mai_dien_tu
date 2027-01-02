@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { TrafficVisit } from '../../analytics/entities/traffic-visit.entity.js';
+import { BannerBooking } from '../../banners/entities/banner-booking.entity.js';
 import { Category } from '../../categories/entities/category.entity.js';
 import { Event } from '../../events/entities/event.entity.js';
 import { EventStatus } from '../../events/enums/event-status.enum.js';
@@ -44,6 +45,8 @@ export class AdminDashboardService {
     private readonly securityLogRepo: Repository<SecurityLog>,
     @InjectRepository(TrafficVisit)
     private readonly trafficVisitRepo: Repository<TrafficVisit>,
+    @InjectRepository(BannerBooking)
+    private readonly bannerBookingRepo: Repository<BannerBooking>,
   ) {}
 
   private buildGeoBreakdown(
@@ -505,9 +508,61 @@ export class AdminDashboardService {
         .getRawMany<{ source: string; visits: string }>(),
     ]);
 
+    const bannerDateFormatExpr =
+      bucketUnit === 'month'
+        ? `DATE_FORMAT(banner.paidAt, '%Y-%m')`
+        : `DATE_FORMAT(banner.paidAt, '%Y-%m-%d')`;
+
+    const bannerQb = this.bannerBookingRepo
+      .createQueryBuilder('banner')
+      .innerJoin('banner.event', 'event')
+      .where('banner.paidAt IS NOT NULL');
+    applyEventFilters(bannerQb, 'event', categoryId, city);
+
+    const [bannerAggRaw, prevBannerAggRaw, bannerRevenueRows] =
+      await Promise.all([
+        bannerQb
+          .clone()
+          .andWhere(
+            'banner.paidAt >= :startDate AND banner.paidAt <= :endDate',
+            { startDate, endDate },
+          )
+          .select('COALESCE(SUM(banner.amount), 0)', 'bannerRevenue')
+          .getRawOne<{ bannerRevenue: string }>(),
+
+        bannerQb
+          .clone()
+          .andWhere(
+            'banner.paidAt >= :prevStartDate AND banner.paidAt <= :prevEndDate',
+            { prevStartDate, prevEndDate },
+          )
+          .select('COALESCE(SUM(banner.amount), 0)', 'bannerRevenue')
+          .getRawOne<{ bannerRevenue: string }>(),
+
+        bannerQb
+          .clone()
+          .andWhere(
+            'banner.paidAt >= :startDate AND banner.paidAt <= :endDate',
+            { startDate, endDate },
+          )
+          .select([
+            `${bannerDateFormatExpr} AS date`,
+            'COALESCE(SUM(banner.amount), 0) AS bannerRevenue',
+          ])
+          .groupBy(bannerDateFormatExpr)
+          .getRawMany<{ date: string; bannerRevenue: string }>(),
+      ]);
+
+    const bannerRevenue = Number(bannerAggRaw?.bannerRevenue ?? 0);
+    const prevBannerRevenue = Number(prevBannerAggRaw?.bannerRevenue ?? 0);
+    const bannerRevenueMap = new Map(
+      bannerRevenueRows.map((row) => [row.date, Number(row.bannerRevenue ?? 0)]),
+    );
+
     const grossRevenue = Number(ordersAggRaw?.grossRevenue ?? 0);
     const netRevenue = Number(ordersAggRaw?.netRevenue ?? 0);
     const platformFee = Number(ordersAggRaw?.platformFee ?? 0);
+    const totalProfit = platformFee + bannerRevenue;
     const organizerNetTotal = Number(ordersAggRaw?.organizerNetTotal ?? 0);
     const totalOrdersCreated = Number(ordersAggRaw?.totalOrdersCreated ?? 0);
     const paidOrdersCount = Number(ordersAggRaw?.paidOrdersCount ?? 0);
@@ -534,6 +589,7 @@ export class AdminDashboardService {
         grossRevenue: Number(row?.grossRevenue ?? 0),
         netRevenue: Number(row?.netRevenue ?? 0),
         platformFee: Number(row?.platformFee ?? 0),
+        bannerRevenue: bannerRevenueMap.get(date) ?? 0,
         ordersCount: Number(row?.ordersCount ?? 0),
       };
     });
@@ -565,6 +621,7 @@ export class AdminDashboardService {
 
     const prevNetRevenue = Number(prevOrdersAggRaw?.netRevenue ?? 0);
     const prevPlatformFee = Number(prevOrdersAggRaw?.platformFee ?? 0);
+    const prevTotalProfit = prevPlatformFee + prevBannerRevenue;
 
     return {
       days: range.spanDays,
@@ -591,6 +648,8 @@ export class AdminDashboardService {
         grossRevenue,
         netRevenue,
         platformFee,
+        bannerRevenue,
+        totalProfit,
         organizerNetTotal,
         aov:
           paidOrdersCount > 0
@@ -607,6 +666,16 @@ export class AdminDashboardService {
         platformFeeChangePercent: calcChangePercent(
           platformFee,
           prevPlatformFee,
+        ),
+        prevBannerRevenue,
+        bannerRevenueChangePercent: calcChangePercent(
+          bannerRevenue,
+          prevBannerRevenue,
+        ),
+        prevTotalProfit,
+        totalProfitChangePercent: calcChangePercent(
+          totalProfit,
+          prevTotalProfit,
         ),
       },
       funnel: {

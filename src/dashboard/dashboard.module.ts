@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AnalyticsModule } from '../analytics/analytics.module.js';
+import { BannerBooking } from '../banners/entities/banner-booking.entity.js';
 import { Category } from '../categories/entities/category.entity.js';
 import { Event } from '../events/entities/event.entity.js';
 import { Order } from '../orders/entities/order.entity.js';
@@ -17,7 +18,14 @@ import { OrganizerDashboardService } from './services/organizer-dashboard.servic
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Event, Order, Ticket, TicketTier, Category]),
+    TypeOrmModule.forFeature([
+      Event,
+      Order,
+      Ticket,
+      TicketTier,
+      Category,
+      BannerBooking,
+    ]),
     AnalyticsModule,
     SecurityLogsModule,
     ObservabilityModule,

@@ -15,6 +15,7 @@ import { AddEventTrackingAndOrderAttribution1799400000000 } from './179940000000
 import { AddTicketTierMapShapeColumn1799500000000 } from './1799500000000-AddTicketTierMapShapeColumn.js';
 import { CreateStaffReportsTable1799600000000 } from './1799600000000-CreateStaffReportsTable.js';
 import { AddStaffReportMultiOrdersAndAssignments1799700000000 } from './1799700000000-AddStaffReportMultiOrdersAndAssignments.js';
+import { CreateBannerAdsTables1799800000000 } from './1799800000000-CreateBannerAdsTables.js';
 
 export const DB_MIGRATIONS = [
   InitCoreSchema1798100000000,
@@ -34,4 +35,5 @@ export const DB_MIGRATIONS = [
   AddTicketTierMapShapeColumn1799500000000,
   CreateStaffReportsTable1799600000000,
   AddStaffReportMultiOrdersAndAssignments1799700000000,
+  CreateBannerAdsTables1799800000000,
 ];

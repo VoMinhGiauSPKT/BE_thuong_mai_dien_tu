@@ -24,6 +24,7 @@ import { CheckInModule } from './check-in/check-in.module.js';
 import { ComplaintsModule } from './complaints/complaints.module.js';
 import { StaffReportsModule } from './staff-reports/staff-reports.module.js';
 import { AnalyticsModule } from './analytics/analytics.module.js';
+import { BannersModule } from './banners/banners.module.js';
 import { MailModule } from './mail/mail.module.js';
 import { DB_MIGRATIONS } from './database/migrations/index.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
@@ -96,6 +97,7 @@ export { ObserveInstrument };
     ComplaintsModule,
     StaffReportsModule,
     AnalyticsModule,
+    BannersModule,
     MailModule,
     DashboardModule,
   ],

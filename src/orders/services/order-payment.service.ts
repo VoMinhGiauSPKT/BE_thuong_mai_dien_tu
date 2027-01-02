@@ -9,6 +9,8 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AnalyticsService } from '../../analytics/services/analytics.service.js';
+import { BANNER_CODE_PATTERN } from '../../banners/banners.constants.js';
+import { BannersService } from '../../banners/services/banners.service.js';
 import { OrderMailService } from '../../mail/services/order-mail.service.js';
 import {
   SecurityEventType,
@@ -36,6 +38,7 @@ export class OrderPaymentService {
     private readonly securityLogService: SecurityLogService,
     private readonly fulfillment: OrderFulfillmentService,
     private readonly analyticsService: AnalyticsService,
+    private readonly bannersService: BannersService,
     private readonly orderMailService: OrderMailService,
   ) {}
 
@@ -89,15 +92,22 @@ export class OrderPaymentService {
     };
   }
 
-  private extractOrderCode(payload: SepayWebhookDto): string | null {
+  private extractCodeByPattern(
+    payload: SepayWebhookDto,
+    pattern: RegExp,
+  ): string | null {
     const candidates = [payload.code, payload.content, payload.description];
     for (const candidate of candidates) {
       if (!candidate) continue;
       const normalized = candidate.replace(/[-\s]/g, '').toUpperCase();
-      const match = normalized.match(ORDER_CODE_PATTERN);
+      const match = normalized.match(pattern);
       if (match) return match[0];
     }
     return null;
+  }
+
+  private extractOrderCode(payload: SepayWebhookDto): string | null {
+    return this.extractCodeByPattern(payload, ORDER_CODE_PATTERN);
   }
 
   async handleSepayWebhook(
@@ -121,8 +131,20 @@ export class OrderPaymentService {
 
     const matchedCode = this.extractOrderCode(payload);
     if (!matchedCode) {
+      const matchedBannerCode = this.extractCodeByPattern(
+        payload,
+        BANNER_CODE_PATTERN,
+      );
+      if (matchedBannerCode) {
+        return this.bannersService.markBookingPaidByWebhook(
+          matchedBannerCode,
+          Number(payload.transferAmount ?? 0),
+          String(payload.referenceCode || payload.id || ''),
+        );
+      }
+
       this.logger.warn(
-        `SePay webhook: no order code found in content="${payload.content ?? ''}" code="${payload.code ?? ''}"`,
+        `SePay webhook: no order or banner code found in content="${payload.content ?? ''}" code="${payload.code ?? ''}"`,
       );
       return { success: true, message: 'Order not found' };
     }

@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Mailer } from '@nestjs/mail';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { BannerBooking } from '../../banners/entities/banner-booking.entity.js';
 import { Event } from '../../events/entities/event.entity.js';
 import { EventPayout } from '../../payouts/entities/event-payout.entity.js';
 import { User } from '../../users/entities/user.entity.js';
@@ -12,6 +13,7 @@ import {
   isMockEmailAddress,
   resolveMailProvider,
 } from '../utils/mail.util.js';
+import { BannerDecisionMail } from '../templates/banner-decision.mail.js';
 import { EventModerationMail } from '../templates/event-moderation.mail.js';
 import { OrganizerDecisionMail } from '../templates/organizer-decision.mail.js';
 import { PayoutCompletedMail } from '../templates/payout-completed.mail.js';
@@ -33,6 +35,8 @@ export class NotificationMailService {
     private readonly eventRepo: Repository<Event>,
     @InjectRepository(EventPayout)
     private readonly payoutRepo: Repository<EventPayout>,
+    @InjectRepository(BannerBooking)
+    private readonly bannerBookingRepo: Repository<BannerBooking>,
     private readonly mailer: Mailer,
     private readonly configService: ConfigService,
   ) {}
@@ -220,6 +224,73 @@ export class NotificationMailService {
       const reason = error instanceof Error ? error.message : String(error);
       this.logger.warn(
         `Failed to send payout completed email for payoutId=${payoutId}: ${reason}`,
+      );
+      return { sent: false, reason };
+    }
+  }
+
+  async sendBannerDecisionEmail(
+    bookingId: number,
+    approved: boolean,
+    rejectionReason?: string | null,
+  ): Promise<MailSendResult> {
+    try {
+      const booking = await this.bannerBookingRepo.findOne({
+        where: { id: bookingId },
+        relations: { event: true, organizer: true },
+      });
+      if (!booking) {
+        return { sent: false, skipped: true, reason: 'booking_not_found' };
+      }
+
+      const check = this.shouldSkipRecipient(
+        booking.organizer?.email,
+        `banner-decision bookingId=${bookingId}`,
+      );
+      if (check.skip) {
+        return { sent: false, skipped: true, reason: check.reason };
+      }
+
+      const frontendUrl = getFrontendBaseUrl(this.configService);
+      const decision = approved ? 'approved' : 'rejected';
+      const stamp = booking.updatedAt?.getTime() ?? Date.now();
+
+      await this.mailer.send(BannerDecisionMail, {
+        to: booking.organizer.email.trim(),
+        idempotencyKey: `banner-${booking.id}-${decision}-${stamp}`,
+        data: {
+          organizerName:
+            booking.organizer.organizationName ||
+            booking.organizer.fullName ||
+            'Quý đối tác',
+          eventTitle: booking.event?.title ?? `Sự kiện #${booking.eventId}`,
+          bookingCode: booking.bookingCode,
+          slotNumber: booking.slotNumber,
+          startAtText: formatVnDateTime(new Date(booking.startAt)),
+          endAtText: formatVnDateTime(new Date(booking.endAt)),
+          amount: Number(booking.amount),
+          paymentDeadlineText:
+            approved && booking.paymentExpiresAt
+              ? formatVnDateTime(new Date(booking.paymentExpiresAt))
+              : null,
+          approved,
+          rejectionReason: approved
+            ? null
+            : (rejectionReason ?? booking.rejectionReason ?? null),
+          actionUrl: approved
+            ? `${frontendUrl}/organizer/banners/${booking.id}`
+            : `${frontendUrl}/organizer/banners`,
+        },
+      });
+
+      this.logger.log(
+        `Banner ${decision} email sent for bookingId=${bookingId} via ${check.provider}`,
+      );
+      return { sent: true };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `Failed to send banner decision email for bookingId=${bookingId}: ${reason}`,
       );
       return { sent: false, reason };
     }
