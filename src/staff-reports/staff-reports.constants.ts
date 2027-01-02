@@ -1,6 +1,5 @@
 import { EventStatus } from '../events/enums/event-status.enum.js';
 
-export const DEFAULT_STAFF_REPORTS_PER_PAGE = 10;
 export const STAFF_REPORT_ORDER_SEARCH_LIMIT = 100;
 export const MAX_STAFF_REPORT_ORDERS = 100;
 export const MIN_STAFF_REPORT_NOTE_LENGTH = 2;

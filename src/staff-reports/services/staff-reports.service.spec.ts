@@ -149,7 +149,7 @@ describe('StaffReports services', () => {
           order: { orderCode: 'ORD-002', status: 'PENDING', totalAmount: 500000, paidAt: null, user: { fullName: 'Trần Thị B' } },
         },
       ],
-    } as StaffReport;
+    } as unknown as StaffReport;
 
     reportRepo.createQueryBuilder.mockReturnValue(
       createQueryBuilderMock(savedReport),
@@ -245,7 +245,7 @@ describe('StaffReports services', () => {
       handledBy: null,
       handledAt: null,
       reportOrders: [],
-    } as StaffReport;
+    } as unknown as StaffReport;
 
     reportRepo.createQueryBuilder.mockReturnValue(
       createQueryBuilderMock(openReport),

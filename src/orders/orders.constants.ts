@@ -2,6 +2,7 @@ export const MAX_ORDER_ITEMS = 20;
 export const MAX_TICKETS_PER_ITEM = 50;
 export const VIETQR_PAYMENT_METHOD = 'VIETQR';
 export const FREE_VOUCHER_PAYMENT_METHOD = 'FREE_VOUCHER';
+export const ORDER_CODE_PATTERN = /ORD\d{8}[A-F0-9]{6}/;
 export const DEFAULT_ORDER_HOLD_MINUTES = 15;
 export const EXPIRE_PENDING_BATCH_SIZE = 50;
 export const SUSPICIOUS_CANCEL_THRESHOLD = 3;

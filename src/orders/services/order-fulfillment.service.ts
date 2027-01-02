@@ -14,6 +14,7 @@ import {
   type SelectQueryBuilder,
 } from 'typeorm';
 import { isDuplicateEntryError } from '../../common/utils/db-error.util.js';
+import { generateDatedCode } from '../../common/utils/string.util.js';
 import {
   SecurityEventType,
   SecurityLogSeverity,
@@ -272,12 +273,7 @@ export class OrderFulfillmentService {
   }
 
   generateOrderCode(): string {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    const d = String(now.getDate()).padStart(2, '0');
-    const suffix = randomBytes(3).toString('hex').toUpperCase();
-    return `ORD-${y}${m}${d}-${suffix}`;
+    return generateDatedCode('ORD');
   }
 
   private generateTicketCode(): string {

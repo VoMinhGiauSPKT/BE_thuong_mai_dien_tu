@@ -23,11 +23,14 @@ import { GetAdminDashboardQueryDto } from '../dto/get-dashboard-query.dto.js';
 import { SecurityLog } from '../../security-logs/entities/security-log.entity.js';
 import { SecurityEventType } from '../../security-logs/enums/security-event-type.enum.js';
 import {
+  roundToDecimals,
+  toPercent,
+} from '../../common/utils/number.util.js';
+import {
   applyEventFilters,
   buildTrafficSourceBreakdown,
   calcChangePercent,
   resolveDashboardDateRange,
-  toPercent,
 } from '../utils/dashboard-query.util.js';
 
 @Injectable()
@@ -612,7 +615,7 @@ export class AdminDashboardService {
       cancelRate,
       paymentFailureRate:
         totalOrdersCreated > 0
-          ? Number((100 - paymentSuccessRate).toFixed(2))
+          ? roundToDecimals(100 - paymentSuccessRate)
           : 0,
       suspiciousUsersRows,
       securityByTypeRows,
@@ -653,7 +656,7 @@ export class AdminDashboardService {
         organizerNetTotal,
         aov:
           paidOrdersCount > 0
-            ? Number((netRevenue / paidOrdersCount).toFixed(2))
+            ? roundToDecimals(netRevenue / paidOrdersCount)
             : 0,
         pendingEventsCount,
         totalTicketsSold,
@@ -686,7 +689,7 @@ export class AdminDashboardService {
         conversionRate: toPercent(paidOrdersCount, totalViews),
         abandonmentRate:
           totalOrdersCreated > 0
-            ? Number((100 - paymentSuccessRate).toFixed(2))
+            ? roundToDecimals(100 - paymentSuccessRate)
             : 0,
         paymentSuccessRate,
         repeatPurchaseRate: toPercent(repeatBuyers, totalBuyers),

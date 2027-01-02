@@ -16,10 +16,13 @@ import { TicketStatus } from '../../tickets/enums/ticket-status.enum.js';
 import { DEFAULT_DASHBOARD_DAYS } from '../dashboard.constants.js';
 import { GetOrganizerDashboardQueryDto } from '../dto/get-dashboard-query.dto.js';
 import {
+  roundToDecimals,
+  toPercent,
+} from '../../common/utils/number.util.js';
+import {
   buildTrafficSourceBreakdown,
   calcChangePercent,
   resolveDashboardDateRange,
-  toPercent,
 } from '../utils/dashboard-query.util.js';
 
 @Injectable()
@@ -379,7 +382,7 @@ export class OrganizerDashboardService {
         netProfit,
         aov:
           paidOrdersCount > 0
-            ? Number((netRevenue / paidOrdersCount).toFixed(2))
+            ? roundToDecimals(netRevenue / paidOrdersCount)
             : 0,
         totalTicketsSold,
         totalCheckedIn,
@@ -405,7 +408,7 @@ export class OrganizerDashboardService {
         conversionRate: toPercent(paidOrdersCount, totalViews),
         abandonmentRate:
           totalOrdersCreated > 0
-            ? Number((100 - paymentSuccessRate).toFixed(2))
+            ? roundToDecimals(100 - paymentSuccessRate)
             : 0,
       },
       revenueChart,

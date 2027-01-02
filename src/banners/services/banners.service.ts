@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -10,8 +9,9 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Brackets, In, Repository, type EntityManager } from 'typeorm';
-import { paginateQuery, toLikePattern } from '../../common/utils/query.util.js';
+import { In, Repository } from 'typeorm';
+import { paginateQuery } from '../../common/utils/query.util.js';
+import { generateDatedCode } from '../../common/utils/string.util.js';
 import { Event } from '../../events/entities/event.entity.js';
 import { EventStatus } from '../../events/enums/event-status.enum.js';
 import { NotificationMailService } from '../../mail/services/notification-mail.service.js';
@@ -22,12 +22,22 @@ import {
   BANNER_SLOT_COUNT,
   BANNER_SORT_COLUMNS,
 } from '../banners.constants.js';
+import {
+  applyBannerGroupAndSearchFilters,
+  createBannerBookingListQuery,
+  serializeBannerBooking,
+} from '../banners.serializer.js';
 import { CreateBannerBookingDto } from '../dto/create-banner-booking.dto.js';
 import { GetBannerBookingsQueryDto } from '../dto/get-banner-bookings-query.dto.js';
 import { ReviewBannerBookingDto } from '../dto/review-banner-booking.dto.js';
 import { BannerBooking } from '../entities/banner-booking.entity.js';
 import { BannerSlot } from '../entities/banner-slot.entity.js';
 import { BannerBookingStatus } from '../enums/banner-booking-status.enum.js';
+import {
+  assertNoBannerSlotOverlap,
+  expireOutdatedBannerBookings,
+  normalizeBannerStartAndEnd,
+} from '../helpers/banner-schedule.helper.js';
 
 @Injectable()
 export class BannersService {
@@ -43,57 +53,6 @@ export class BannersService {
     private readonly configService: ConfigService,
     private readonly notificationMailService: NotificationMailService,
   ) {}
-
-  private generateBookingCode(): string {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    const d = String(now.getDate()).padStart(2, '0');
-    const suffix = randomBytes(3).toString('hex').toUpperCase();
-    return `${BANNER_BOOKING_CODE_PREFIX}-${y}${m}${d}-${suffix}`;
-  }
-
-  private normalizeStartAndEnd(
-    rawStartDate: string,
-    eventEndTime: Date,
-  ): { startAt: Date; endAt: Date } {
-    const dateOnly = rawStartDate.slice(0, 10);
-    const startAt = new Date(`${dateOnly}T00:00:00+07:00`);
-    if (Number.isNaN(startAt.getTime())) {
-      throw new BadRequestException('Ngày bắt đầu không hợp lệ');
-    }
-
-    const now = new Date();
-    const todayVn = new Date(
-      now.toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh' }),
-    );
-    const startOfTodayVn = new Date(
-      `${todayVn.getFullYear()}-${String(todayVn.getMonth() + 1).padStart(2, '0')}-${String(todayVn.getDate()).padStart(2, '0')}T00:00:00+07:00`,
-    );
-
-    if (startAt.getTime() < startOfTodayVn.getTime()) {
-      throw new BadRequestException(
-        'Ngày bắt đầu banner không được nằm trong quá khứ',
-      );
-    }
-
-    const effectiveStart =
-      startAt.getTime() < now.getTime() ? now : startAt;
-
-    if (eventEndTime.getTime() <= effectiveStart.getTime()) {
-      throw new BadRequestException(
-        'Sự kiện đã kết thúc trước ngày bắt đầu banner đã chọn',
-      );
-    }
-
-    const maxEnd = new Date(
-      effectiveStart.getTime() + BANNER_DURATION_DAYS * 86_400_000,
-    );
-    const endAt =
-      eventEndTime.getTime() < maxEnd.getTime() ? eventEndTime : maxEnd;
-
-    return { startAt: effectiveStart, endAt };
-  }
 
   private buildPaymentInfo(booking: BannerBooking) {
     const bankId = this.configService.get<string>('VIETQR_BANK_ID', 'TPB');
@@ -133,234 +92,21 @@ export class BannersService {
     };
   }
 
-  private async expireOutdatedBookings(manager?: EntityManager) {
-    const now = new Date();
-    const repo = manager
-      ? manager.getRepository(BannerBooking)
-      : this.bookingRepo;
-
-    await repo
-      .createQueryBuilder()
-      .update(BannerBooking)
-      .set({ status: BannerBookingStatus.EXPIRED })
-      .where('status = :pendingPayment AND paymentExpiresAt <= :now', {
-        pendingPayment: BannerBookingStatus.PENDING_PAYMENT,
-        now,
-      })
-      .execute();
-
-    await repo
-      .createQueryBuilder()
-      .update(BannerBooking)
-      .set({ status: BannerBookingStatus.EXPIRED })
-      .where('status = :active AND endAt <= :now', {
-        active: BannerBookingStatus.ACTIVE,
-        now,
-      })
-      .execute();
-
-    // Tự động chuyển EXPIRED các đơn chờ duyệt khi sự kiện đã kết thúc hoặc không còn PUBLISHED
-    const stalePending = await repo
-      .createQueryBuilder('booking')
-      .innerJoin('booking.event', 'event')
-      .select('booking.id')
-      .where('booking.status = :pendingApproval', {
-        pendingApproval: BannerBookingStatus.PENDING_APPROVAL,
-      })
-      .andWhere(
-        '(event.status != :publishedStatus OR event.endTime <= :now)',
-        {
-          publishedStatus: EventStatus.PUBLISHED,
-          now,
-        },
-      )
-      .getMany();
-
-    if (stalePending.length > 0) {
-      await repo.update(
-        { id: In(stalePending.map((b) => b.id)) },
-        { status: BannerBookingStatus.EXPIRED },
-      );
-    }
-  }
-
   @Cron(CronExpression.EVERY_5_MINUTES)
   async handleExpireBookingsCron() {
     try {
-      await this.expireOutdatedBookings();
+      await expireOutdatedBannerBookings(this.bookingRepo);
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       this.logger.warn(`Failed to expire banner bookings: ${reason}`);
     }
   }
 
-  private async assertNoSlotOverlap(
-    manager: EntityManager,
-    slotNumber: number,
-    startAt: Date,
-    endAt: Date,
-    excludeBookingId?: number,
-  ) {
-    const qb = manager
-      .createQueryBuilder(BannerBooking, 'booking')
-      .setLock('pessimistic_write')
-      .where('booking.slotNumber = :slotNumber', { slotNumber })
-      .andWhere('booking.status IN (:...blocking)', {
-        blocking: [
-          BannerBookingStatus.PENDING_PAYMENT,
-          BannerBookingStatus.ACTIVE,
-        ],
-      })
-      .andWhere('booking.startAt < :endAt AND booking.endAt > :startAt', {
-        startAt,
-        endAt,
-      });
-
-    if (excludeBookingId !== undefined) {
-      qb.andWhere('booking.id != :excludeBookingId', { excludeBookingId });
-    }
-
-    const conflict = await qb.getOne();
-    if (conflict) {
-      throw new ConflictException(
-        `Vị trí ${slotNumber} đã được giữ chỗ hoặc đang chạy trong khoảng thời gian này`,
-      );
-    }
-  }
-
-  private serializeBooking(booking: BannerBooking) {
-    return {
-      id: booking.id,
-      bookingCode: booking.bookingCode,
-      eventId: booking.eventId,
-      organizerId: booking.organizerId,
-      slotNumber: booking.slotNumber,
-      amount: Number(booking.amount),
-      startAt: booking.startAt,
-      endAt: booking.endAt,
-      status: booking.status,
-      paymentExpiresAt: booking.paymentExpiresAt,
-      paidAt: booking.paidAt,
-      paymentRef: booking.paymentRef,
-      approvedBy: booking.approvedBy,
-      rejectionReason: booking.rejectionReason,
-      createdAt: booking.createdAt,
-      updatedAt: booking.updatedAt,
-      event: booking.event
-        ? {
-            id: booking.event.id,
-            title: booking.event.title,
-            slug: booking.event.slug,
-            bannerUrl: booking.event.bannerUrl,
-            city: booking.event.city,
-            startTime: booking.event.startTime,
-            endTime: booking.event.endTime,
-            status: booking.event.status,
-            category: booking.event.category
-              ? {
-                  id: booking.event.category.id,
-                  name: booking.event.category.name,
-                  slug: booking.event.category.slug,
-                }
-              : undefined,
-          }
-        : undefined,
-      organizer: booking.organizer
-        ? {
-            id: booking.organizer.id,
-            fullName: booking.organizer.fullName,
-            email: booking.organizer.email,
-            organizationName: booking.organizer.organizationName,
-          }
-        : undefined,
-    };
-  }
-
-  private createListQuery(includeOrganizer: boolean) {
-    const qb = this.bookingRepo
-      .createQueryBuilder('booking')
-      .leftJoin('booking.event', 'event')
-      .leftJoin('event.category', 'category')
-      .addSelect([
-        'event.id',
-        'event.title',
-        'event.slug',
-        'event.bannerUrl',
-        'event.city',
-        'event.startTime',
-        'event.endTime',
-        'event.status',
-        'category.id',
-        'category.name',
-        'category.slug',
-      ]);
-
-    if (includeOrganizer) {
-      qb.leftJoin('booking.organizer', 'organizer').addSelect([
-        'organizer.id',
-        'organizer.fullName',
-        'organizer.email',
-        'organizer.organizationName',
-      ]);
-    }
-
-    return qb;
-  }
-
-  private applyGroupAndSearchFilters(
-    qb: ReturnType<BannersService['createListQuery']>,
-    query: GetBannerBookingsQueryDto,
-    includeOrganizer: boolean,
-  ) {
-    switch (query.group) {
-      case 'PENDING_APPROVAL':
-        qb.andWhere('booking.status = :status', {
-          status: BannerBookingStatus.PENDING_APPROVAL,
-        });
-        break;
-      case 'PENDING_PAYMENT':
-        qb.andWhere('booking.status = :status', {
-          status: BannerBookingStatus.PENDING_PAYMENT,
-        });
-        break;
-      case 'ACTIVE':
-        qb.andWhere('booking.status = :status', {
-          status: BannerBookingStatus.ACTIVE,
-        });
-        break;
-      case 'HISTORY':
-        qb.andWhere('booking.status IN (:...statuses)', {
-          statuses: [
-            BannerBookingStatus.EXPIRED,
-            BannerBookingStatus.REJECTED,
-            BannerBookingStatus.CANCELLED,
-          ],
-        });
-        break;
-    }
-
-    if (query.search) {
-      const pattern = toLikePattern(query.search);
-      qb.andWhere(
-        new Brackets((sub) => {
-          sub
-            .where('booking.bookingCode LIKE :pattern', { pattern })
-            .orWhere('event.title LIKE :pattern', { pattern });
-          if (includeOrganizer) {
-            sub
-              .orWhere('organizer.organizationName LIKE :pattern', { pattern })
-              .orWhere('organizer.email LIKE :pattern', { pattern });
-          }
-        }),
-      );
-    }
-  }
-
   async getActiveHomeBanners() {
-    await this.expireOutdatedBookings();
+    await expireOutdatedBannerBookings(this.bookingRepo);
     const now = new Date();
 
-    const active = await this.createListQuery(false)
+    const active = await createBannerBookingListQuery(this.bookingRepo, false)
       .where('booking.status = :status', { status: BannerBookingStatus.ACTIVE })
       .andWhere('booking.startAt <= :now AND booking.endAt > :now', { now })
       .andWhere('event.status = :eventStatus', {
@@ -372,11 +118,11 @@ export class BannersService {
       .take(BANNER_SLOT_COUNT)
       .getMany();
 
-    return active.map((b) => this.serializeBooking(b));
+    return active.map(serializeBannerBooking);
   }
 
   async getSlotsWithAvailability() {
-    await this.expireOutdatedBookings();
+    await expireOutdatedBannerBookings(this.bookingRepo);
     const now = new Date();
 
     const [slots, bookings] = await Promise.all([
@@ -418,7 +164,7 @@ export class BannersService {
   }
 
   async createBooking(organizerId: number, dto: CreateBannerBookingDto) {
-    await this.expireOutdatedBookings();
+    await expireOutdatedBannerBookings(this.bookingRepo);
 
     const saved = await this.bookingRepo.manager.transaction(
       async (manager) => {
@@ -438,9 +184,7 @@ export class BannersService {
             'Chỉ có thể đăng ký banner cho sự kiện đã được duyệt đăng',
           );
         }
-
-        const now = new Date();
-        if (new Date(event.endTime).getTime() <= now.getTime()) {
+        if (new Date(event.endTime).getTime() <= Date.now()) {
           throw new BadRequestException(
             'Không thể đăng ký banner cho sự kiện đã kết thúc',
           );
@@ -453,7 +197,7 @@ export class BannersService {
           throw new NotFoundException('Vị trí banner không hợp lệ');
         }
 
-        const { startAt, endAt } = this.normalizeStartAndEnd(
+        const { startAt, endAt } = normalizeBannerStartAndEnd(
           dto.startDate,
           new Date(event.endTime),
         );
@@ -474,10 +218,10 @@ export class BannersService {
           );
         }
 
-        await this.assertNoSlotOverlap(manager, dto.slotNumber, startAt, endAt);
+        await assertNoBannerSlotOverlap(manager, dto.slotNumber, startAt, endAt);
 
         const booking = manager.create(BannerBooking, {
-          bookingCode: this.generateBookingCode(),
+          bookingCode: generateDatedCode(BANNER_BOOKING_CODE_PREFIX),
           eventId: event.id,
           organizerId,
           slotNumber: dto.slotNumber,
@@ -507,12 +251,12 @@ export class BannersService {
     organizerId: number,
     query: GetBannerBookingsQueryDto,
   ) {
-    await this.expireOutdatedBookings();
-    const qb = this.createListQuery(false).where(
+    await expireOutdatedBannerBookings(this.bookingRepo);
+    const qb = createBannerBookingListQuery(this.bookingRepo, false).where(
       'booking.organizerId = :organizerId',
       { organizerId },
     );
-    this.applyGroupAndSearchFilters(qb, query, false);
+    applyBannerGroupAndSearchFilters(qb, query, false);
 
     const result = await paginateQuery(
       qb,
@@ -522,14 +266,14 @@ export class BannersService {
       'DESC',
     );
     return {
-      data: result.data.map((b) => this.serializeBooking(b)),
+      data: result.data.map(serializeBannerBooking),
       meta: result.meta,
     };
   }
 
   async getOrganizerBookingDetail(organizerId: number, id: number) {
-    await this.expireOutdatedBookings();
-    const booking = await this.createListQuery(false)
+    await expireOutdatedBannerBookings(this.bookingRepo);
+    const booking = await createBannerBookingListQuery(this.bookingRepo, false)
       .where('booking.id = :id', { id })
       .getOne();
 
@@ -541,7 +285,7 @@ export class BannersService {
     }
 
     return {
-      ...this.serializeBooking(booking),
+      ...serializeBannerBooking(booking),
       payment:
         booking.status === BannerBookingStatus.PENDING_PAYMENT
           ? this.buildPaymentInfo(booking)
@@ -581,12 +325,12 @@ export class BannersService {
 
     return {
       message: 'Đã hủy đăng ký banner',
-      booking: this.serializeBooking(saved),
+      booking: serializeBannerBooking(saved),
     };
   }
 
   async getAdminSummary() {
-    await this.expireOutdatedBookings();
+    await expireOutdatedBannerBookings(this.bookingRepo);
     const now = new Date();
 
     const [
@@ -625,9 +369,9 @@ export class BannersService {
   }
 
   async getAdminBookings(query: GetBannerBookingsQueryDto) {
-    await this.expireOutdatedBookings();
-    const qb = this.createListQuery(true);
-    this.applyGroupAndSearchFilters(qb, query, true);
+    await expireOutdatedBannerBookings(this.bookingRepo);
+    const qb = createBannerBookingListQuery(this.bookingRepo, true);
+    applyBannerGroupAndSearchFilters(qb, query, true);
 
     const result = await paginateQuery(
       qb,
@@ -637,14 +381,14 @@ export class BannersService {
       'DESC',
     );
     return {
-      data: result.data.map((b) => this.serializeBooking(b)),
+      data: result.data.map(serializeBannerBooking),
       meta: result.meta,
     };
   }
 
   async getAdminBookingDetail(id: number) {
-    await this.expireOutdatedBookings();
-    const booking = await this.createListQuery(true)
+    await expireOutdatedBannerBookings(this.bookingRepo);
+    const booking = await createBannerBookingListQuery(this.bookingRepo, true)
       .where('booking.id = :id', { id })
       .getOne();
 
@@ -652,7 +396,7 @@ export class BannersService {
       throw new NotFoundException('Không tìm thấy yêu cầu banner');
     }
 
-    return this.serializeBooking(booking);
+    return serializeBannerBooking(booking);
   }
 
   async reviewBooking(
@@ -660,7 +404,7 @@ export class BannersService {
     id: number,
     dto: ReviewBannerBookingDto,
   ) {
-    await this.expireOutdatedBookings();
+    await expireOutdatedBannerBookings(this.bookingRepo);
 
     const saved = await this.bookingRepo.manager.transaction(
       async (manager) => {
@@ -696,7 +440,7 @@ export class BannersService {
           const currentEnd = new Date(booking.endAt);
           const eventEnd = new Date(event.endTime);
 
-          // Nếu Admin duyệt trễ sau ngày bắt đầu dự kiến, tự dời để BTC vẫn đủ 7 ngày (tối đa tới khi sự kiện kết thúc)
+          // Nếu Admin duyệt trễ sau ngày bắt đầu dự kiến, tự dời để BTC vẫn đủ 7 ngày
           let nextStart = currentStart;
           let nextEnd = currentEnd;
           if (currentStart.getTime() < now.getTime()) {
@@ -704,11 +448,10 @@ export class BannersService {
               now.getTime() + BANNER_DURATION_DAYS * 86_400_000,
             );
             nextStart = now;
-            nextEnd =
-              eventEnd.getTime() < maxEnd.getTime() ? eventEnd : maxEnd;
+            nextEnd = eventEnd.getTime() < maxEnd.getTime() ? eventEnd : maxEnd;
           }
 
-          await this.assertNoSlotOverlap(
+          await assertNoBannerSlotOverlap(
             manager,
             booking.slotNumber,
             nextStart,
@@ -793,7 +536,7 @@ export class BannersService {
       }
 
       const now = new Date();
-      // Nếu BTC thanh toán trễ sau ngày bắt đầu, tự dời đủ 7 ngày nếu không trùng slot và sự kiện chưa kết thúc
+      // Nếu BTC thanh toán trễ sau ngày bắt đầu, tự dời đủ 7 ngày nếu không trùng lịch
       if (new Date(booking.startAt).getTime() < now.getTime()) {
         const event = await manager.findOne(Event, {
           where: { id: booking.eventId },
@@ -807,7 +550,7 @@ export class BannersService {
               ? new Date(event.endTime)
               : maxEnd;
           try {
-            await this.assertNoSlotOverlap(
+            await assertNoBannerSlotOverlap(
               manager,
               booking.slotNumber,
               now,
@@ -817,7 +560,7 @@ export class BannersService {
             booking.startAt = now;
             booking.endAt = candidateEnd;
           } catch {
-            // Giữ lịch cũ đã được giữ chỗ nếu ngày dời mới trùng với booking kế tiếp
+            // Giữ lịch cũ đã được giữ chỗ nếu ngày dời mới trùng booking kế tiếp
           }
         }
       }

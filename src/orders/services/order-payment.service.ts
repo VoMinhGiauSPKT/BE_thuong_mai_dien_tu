@@ -21,10 +21,11 @@ import { OrderHoldService } from '../../redis/order-hold.service.js';
 import { SepayWebhookDto } from '../dto/sepay-webhook.dto.js';
 import { Order } from '../entities/order.entity.js';
 import { OrderStatus } from '../enums/order-status.enum.js';
-import { VIETQR_PAYMENT_METHOD } from '../orders.constants.js';
+import {
+  ORDER_CODE_PATTERN,
+  VIETQR_PAYMENT_METHOD,
+} from '../orders.constants.js';
 import { OrderFulfillmentService } from './order-fulfillment.service.js';
-
-const ORDER_CODE_PATTERN = /ORD\d{8}[A-F0-9]{6}/;
 
 @Injectable()
 export class OrderPaymentService {
