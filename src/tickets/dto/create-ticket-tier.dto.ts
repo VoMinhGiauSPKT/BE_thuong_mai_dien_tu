@@ -3,20 +3,25 @@ import {
   IsInt,
   IsNotEmpty,
   IsNumber,
+  IsOptional,
   IsString,
   Max,
   MaxLength,
   Min,
+  Validate,
+  ValidateIf,
 } from 'class-validator';
 import {
   parseOptionalNumber,
   trimString,
 } from '../../common/utils/transform.util.js';
+import type { SeatMapShape } from '../interfaces/seat-map-shape.interface.js';
 import {
   MAX_TICKET_TIER_NAME_LENGTH,
   MAX_TICKET_TIER_PRICE,
   MAX_TICKET_TIER_QUANTITY,
 } from '../tickets.constants.js';
+import { IsValidSeatMapShapeConstraint } from './update-seat-map-zones.dto.js';
 
 export class CreateTicketTierDto {
   @Transform(trimString)
@@ -43,4 +48,12 @@ export class CreateTicketTierDto {
     message: `Số lượng chỗ tối đa ${MAX_TICKET_TIER_QUANTITY}`,
   })
   totalQuantity: number;
+
+  @IsOptional()
+  @ValidateIf(
+    (dto: CreateTicketTierDto) =>
+      dto.mapShape !== null && dto.mapShape !== undefined,
+  )
+  @Validate(IsValidSeatMapShapeConstraint)
+  mapShape?: SeatMapShape | null;
 }

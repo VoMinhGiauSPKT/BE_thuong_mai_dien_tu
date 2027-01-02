@@ -14,6 +14,7 @@ import { paginateQuery, toLikePattern } from '../../common/utils/query.util.js';
 import { slugify } from '../../common/utils/string.util.js';
 import { TicketTier } from '../../tickets/entities/ticket-tier.entity.js';
 import { serializeTicketTier } from '../../tickets/tickets.serializer.js';
+import { normalizeSeatMapShape } from '../../tickets/utils/seat-map-shape.util.js';
 import { CreateEventDto } from '../dto/create-event.dto.js';
 import { GetOrganizerEventsQueryDto } from '../dto/get-organizer-events-query.dto.js';
 import { UpdateEventDto } from '../dto/update-event.dto.js';
@@ -137,6 +138,7 @@ export class OrganizerEventsService {
 
         let createdTiers: TicketTier[] = [];
         if (dto.ticketTiers?.length) {
+          const hasSeatMap = Boolean(createdEvent.seatMapUrl);
           const tierEntities = dto.ticketTiers.map((tier) =>
             manager.create(TicketTier, {
               eventId: createdEvent.id,
@@ -144,6 +146,9 @@ export class OrganizerEventsService {
               price: tier.price,
               totalQuantity: tier.totalQuantity,
               soldQuantity: 0,
+              mapShape: hasSeatMap
+                ? normalizeSeatMapShape(tier.mapShape ?? null)
+                : null,
             }),
           );
           try {
