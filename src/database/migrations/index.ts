@@ -13,6 +13,8 @@ import { AddPayoutNoteColumn1799200000000 } from './1799200000000-AddPayoutNoteC
 import { CreateTrafficVisitsTable1799300000000 } from './1799300000000-CreateTrafficVisitsTable.js';
 import { AddEventTrackingAndOrderAttribution1799400000000 } from './1799400000000-AddEventTrackingAndOrderAttribution.js';
 import { AddTicketTierMapShapeColumn1799500000000 } from './1799500000000-AddTicketTierMapShapeColumn.js';
+import { CreateStaffReportsTable1799600000000 } from './1799600000000-CreateStaffReportsTable.js';
+import { AddStaffReportMultiOrdersAndAssignments1799700000000 } from './1799700000000-AddStaffReportMultiOrdersAndAssignments.js';
 
 export const DB_MIGRATIONS = [
   InitCoreSchema1798100000000,
@@ -30,4 +32,6 @@ export const DB_MIGRATIONS = [
   CreateTrafficVisitsTable1799300000000,
   AddEventTrackingAndOrderAttribution1799400000000,
   AddTicketTierMapShapeColumn1799500000000,
+  CreateStaffReportsTable1799600000000,
+  AddStaffReportMultiOrdersAndAssignments1799700000000,
 ];
